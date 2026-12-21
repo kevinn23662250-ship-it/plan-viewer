@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="台服工程師">
+<meta name="theme-color" content="#1c2430">
+<title>搶救台服最後工程師</title>
+<style>
+:root{--bar:#1c2430;--bar2:#2a3443;--ink:#1d232b;--accent:#f28c28;--paper:#ffffff;--muted:#8b97a8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:var(--paper);color:var(--ink);
+  font:15px/1.4 "Microsoft JhengHei","PingFang TC","Noto Sans TC","Heiti TC",sans-serif;overflow:hidden;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#app{position:fixed;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+header,footer{background:var(--bar);color:#fff;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:8px max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left))}
+header{padding-top:max(8px,env(safe-area-inset-top))}
+footer{padding-bottom:max(8px,env(safe-area-inset-bottom));justify-content:center}
+h1{font-size:16px;margin:0;font-weight:700;white-space:nowrap}
+h1 b{color:var(--accent)}
+#home{position:fixed;inset:0;overflow:auto;background:#eef1f5;display:flex;flex-direction:column}
+#home header{position:sticky;top:0;z-index:1}
+#home h1{font-size:20px}
+#home h2{font-size:15px;color:#5b6676;font-weight:700;margin:18px max(16px,env(safe-area-inset-left)) 8px}
+#sites{list-style:none;margin:0;padding:0 max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:14px}
+#sites button{all:unset;box-sizing:border-box;display:flex;flex-direction:column;width:100%;cursor:pointer;background:#fff;
+  border:1px solid #d3d9e2;border-radius:12px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+#sites button:focus-visible{outline:3px solid var(--accent)}
+#sites button:active{transform:scale(.99)}
+#sites svg{display:block;width:100%;aspect-ratio:4/3;background:#fff;border-bottom:1px solid #e3e7ed}
+#sites b{font-size:18px;padding:10px 14px 0}
+#sites small{font-size:14px;color:#5b6676;padding:2px 14px 12px}
+#back{font-size:16px;white-space:nowrap}
+#siteName{font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
+.pick{display:flex;align-items:center;gap:6px;flex:none;font-size:14px;color:#aeb8c6}.pick b{font-weight:400}
+.pick select{font:inherit;font-size:16px;font-weight:700;color:#111;background:var(--accent);border:0;border-radius:8px;
+  min-height:44px;padding:0 30px 0 12px;cursor:pointer;-webkit-appearance:none;appearance:none;
+  background-image:linear-gradient(45deg,transparent 50%,#111 50%),linear-gradient(135deg,#111 50%,transparent 50%);
+  background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px;background-repeat:no-repeat}
+.pick select:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#sysSel{background-color:#e7ebf0}
+#kindSel{background-color:#fff}
+:is(#floorSel,#archSel,#grpSel):invalid{background-color:#e7ebf0;color:#5b6676}
+/* 還沒選樓層（或在看還沒放圖的建築圖）：系統選單、圖例、縮放等都先藏起來 */
+#app.noplan :is(#sysPick,#legend,#title,#scale,#zoom,#sysNote){display:none!important}
+#app.noplan #modeSel{visibility:hidden;width:0;padding:0;margin:0 -5px;border:0}
+#app.archon :is(#sysPick,#legend,#scale,#sysNote){display:none!important}
+#app.archon #modeSel{visibility:hidden;width:0;padding:0;margin:0 -5px;border:0}
+#pickHint{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:6px;
+  color:#5b6676;font-size:17px;text-align:center;padding:20px}
+#pickHint b{font-size:22px;color:var(--ink)}
+#app.noplan #pickHint{display:flex}
+#sysNote{position:absolute;left:50%;top:10px;transform:translateX(-50%);background:rgba(28,36,48,.9);color:#fff;
+  padding:6px 14px;border-radius:8px;font-size:14px;pointer-events:none;white-space:nowrap;z-index:2}
+[hidden]{display:none!important}
+#ver{margin-top:auto;text-align:right;color:#7a8595;font-size:13px;margin-bottom:0;padding:16px max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) 16px}
+#helpBtn{margin:6px max(16px,env(safe-area-inset-left)) 0;align-self:flex-start;background:#fff;color:var(--ink);border-color:#c9d0da}
+#help{position:fixed;inset:0;z-index:10;background:rgba(10,14,20,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+#help>div{background:#fff;border-radius:14px;max-width:460px;width:100%;max-height:90%;overflow:auto;padding:18px 18px 14px}
+#help h3{margin:0 0 4px;font-size:19px}
+#helpBrand{color:#5b6676;margin:0 0 10px}
+#helpSteps{margin:0 0 14px;padding-left:22px}
+#helpSteps li{margin:6px 0}
+#help .row,#updBtns{display:flex;gap:10px}
+#help .row .btn,#updBtns .btn{flex:1;background:#e7ebf0;color:var(--ink);border:0}
+#helpGo,#updBtns .main{background:var(--accent)!important;color:#111!important;font-weight:700}
+#upd{position:fixed;inset:0;z-index:9;background:rgba(10,14,20,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+#upd>div{background:#fff;border-radius:14px;max-width:420px;width:100%;padding:18px}
+#upd h3{margin:0 0 8px;font-size:19px}#updText{white-space:pre-line;margin:0 0 14px}
+/* 畫面：平面圖（#stage）＋系統說明（#stage2），可上下或左右分割 */
+#panes{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);min-height:0;background:var(--bar)}
+#panes.split-tb{grid-template:minmax(0,1fr) minmax(0,1fr)/minmax(0,1fr);gap:4px}
+#panes.split-lr{grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr);gap:4px}
+#stage,#stage2{position:relative;overflow:hidden;background:var(--paper)}
+#stage2{background:#e9edf2}
+svg.pane{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+svg.pane.drag{cursor:grabbing}
+#sheetHint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;
+  color:#5b6676;font-size:16px;text-align:center;padding:20px;pointer-events:none}
+#sheetHint b{font-size:20px;color:var(--ink)}
+/* 下方控制列的下拉選單 */
+.fsel{font:inherit;font-size:15px;color:#fff;background-color:var(--bar2);border:1px solid #3d4a5c;border-radius:8px;
+  min-height:44px;padding:0 28px 0 12px;cursor:pointer;-webkit-appearance:none;appearance:none;
+  background-image:linear-gradient(45deg,transparent 50%,#fff 50%),linear-gradient(135deg,#fff 50%,transparent 50%);
+  background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;background-size:5px 5px;background-repeat:no-repeat}
+.fsel:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.fsel option,.fsel optgroup{color:#111;background:#fff}
+#modeSel,.fsel.on{background-color:var(--accent);color:#111;font-weight:700;border-color:var(--accent);
+  background-image:linear-gradient(45deg,transparent 50%,#111 50%),linear-gradient(135deg,#111 50%,transparent 50%)}
+.fsel:disabled{opacity:.45}
+.lines{fill:none;stroke:#333;stroke-width:.9px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+/* 機電疊圖：底圖變淡，線路用系統色 */
+#view.mepon path[data-c]{opacity:.42}#view.mepon .lab{opacity:.5}#view.mepon .lines{stroke:#8a8a8a}#view.mepon path[fill="#191919"]{opacity:.55}
+.mepl{fill:none;stroke-width:1.4px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+.mept text{paint-order:stroke;stroke:#fff;stroke-width:.25px;stroke-linejoin:round;font-weight:600}
+/* 整頁圖（昇位圖、接地、說明） */
+.page{fill:#fff;stroke:#c9d0da;stroke-width:1px;vector-effect:non-scaling-stroke}
+.shl{fill:none;stroke-width:.8px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+.gaps{fill:none;stroke:#999;stroke-width:.9px;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
+.lab text{text-anchor:middle;dominant-baseline:central;paint-order:stroke;stroke:#fff;stroke-linejoin:round;fill:#1e1e1e}
+.lab .n{font-weight:700}
+.lab .a{fill:#4a4a4a;font-weight:400}
+.note{font-weight:700;paint-order:stroke;stroke:#fff;fill:#1e1e1e;dominant-baseline:central}
+#legend{position:absolute;left:max(10px,env(safe-area-inset-left));top:10px;background:rgba(255,255,255,.94);
+  border:1px solid #c9d0da;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.12);max-height:calc(100% - 70px);
+  display:flex;flex-direction:column;max-width:min(240px,46vw)}
+#legend button{all:unset;cursor:pointer;padding:8px 12px;font-weight:700;font-size:15px;display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:28px}
+#legend button:focus-visible{outline:2px solid var(--accent)}
+#legend ul{list-style:none;margin:0;padding:0 12px 10px;overflow:auto}
+#legend li{display:flex;align-items:center;gap:8px;padding:2px 0;font-size:14px}
+#legend i{flex:none;width:22px;height:14px;border:1px solid #555;border-radius:2px}
+#legend.closed ul{display:none}
+#legend{max-height:calc(100% - 20px);display:flex;flex-direction:column}
+#legend.wide{max-width:min(380px,calc(100vw - 90px))}
+#legend li.lh{font-weight:700;padding-top:8px;color:#1e2733}
+#legend li.lsub{font-weight:700;font-size:12px;color:#5b6676;padding-top:6px}
+#legend i.ln{height:4px;border:0;border-radius:2px}
+#legend svg.sym{flex:none;width:58px;height:24px;background:#fff;border-radius:3px}
+.syml{fill:none;stroke-width:1px;vector-effect:non-scaling-stroke}
+#legend li span{line-height:1.3}
+#title,#sheetTitle{position:absolute;right:max(12px,env(safe-area-inset-right));top:10px;font-weight:700;font-size:18px;
+  background:rgba(255,255,255,.85);padding:2px 8px;border-radius:6px;pointer-events:none}
+#sheetTitle:empty{display:none}
+#sheetClose{position:absolute;left:max(10px,env(safe-area-inset-left));top:10px;background:rgba(28,36,48,.88);min-height:38px;font-size:14px}
+#scale{position:absolute;left:max(12px,env(safe-area-inset-left));bottom:12px;font-size:13px;color:#222;pointer-events:none}
+#scale div{height:6px;border:1.5px solid #222;border-top:0;margin-top:2px}
+.zoom{position:absolute;right:max(10px,env(safe-area-inset-right));bottom:12px;display:flex;flex-direction:column;gap:8px}
+.btn{font:inherit;font-size:15px;color:#fff;background:var(--bar2);border:1px solid #3d4a5c;border-radius:8px;
+  min-width:44px;min-height:44px;padding:0 12px;cursor:pointer}
+.zoom .btn{background:var(--bar);font-size:22px;line-height:1;padding:0}
+.btn:focus-visible,#site:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.seg{display:flex;border:1px solid #3d4a5c;border-radius:9px;overflow:hidden}
+.seg .btn{border:0;border-radius:0;background:transparent}
+.seg .btn+.btn{border-left:1px solid #3d4a5c}
+.btn[aria-pressed=true]{background:var(--accent);color:#111;font-weight:700}
+@media (max-width:600px){
+  #sites{gap:10px}
+  #sites button{display:grid;grid-template-columns:110px minmax(0,1fr);grid-template-rows:1fr auto auto 1fr;align-items:center}
+  #sites svg{grid-row:1/5;width:110px;height:100px;aspect-ratio:auto;border-bottom:0;border-right:1px solid #e3e7ed}
+  #sites b{grid-row:2;padding:0 14px}#sites small{grid-row:3;padding:2px 14px 0}footer{gap:6px;flex-wrap:nowrap}.btn{font-size:14px;padding:0 9px}
+  footer{padding-left:6px;padding-right:6px}.fsel{flex:0 1 auto;font-size:13px;padding:0 18px 0 6px;background-position:calc(100% - 12px) 50%,calc(100% - 7px) 50%}
+  #cvd{font-size:13px;padding:0 7px;white-space:nowrap}
+  #sheetTitle{font-size:13px;top:6px}
+  .zoom{gap:6px}.zoom .btn{min-width:40px;min-height:40px}
+  #title{display:none}
+  #app header{gap:6px;flex-wrap:nowrap}#back{padding:0 8px}#siteName{font-size:15px;min-width:0}
+  .pick b{display:none}.pick select{font-size:14px;padding:0 19px 0 7px;background-position:calc(100% - 11px) 50%,calc(100% - 6px) 50%}
+  #archSel{max-width:30vw;text-overflow:ellipsis}
+  #back .bt{display:none}#back{padding:0 12px;font-size:20px}
+  #legend{background:rgba(255,255,255,.88);max-width:44vw}
+  #legend button{padding:5px 9px;font-size:13px}
+  #legend ul{padding:0 9px 7px}
+  #legend li{font-size:13px;gap:6px;padding:1px 0}
+  #legend i{width:16px;height:11px}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <button class="btn" id="back" aria-label="回工地清單">‹<span class="bt"> 工地</span></button>
+    <div id="siteName"></div>
+    <label class="pick"><b>圖面</b><select aria-label="圖面類別" id="kindSel">
+      <option value="plan">平面圖</option><option value="arch">建築圖</option><option value="work">施工圖</option></select></label>
+    <label class="pick" id="floorPick"><b>樓層</b><select aria-label="樓層" id="floorSel" required></select></label>
+    <label class="pick" id="archPick" hidden><b>類別</b><select aria-label="建築圖類別" id="grpSel" required></select></label>
+    <label class="pick" id="itemPick" hidden><b>圖</b><select aria-label="圖" id="archSel" required></select></label>
+    <label class="pick" id="sysPick"><b>系統</b><select aria-label="系統" id="sysSel">
+      <option value="none">無（全關）</option><option value="light">電氣－照明</option><option value="power">電氣－插座</option><option value="weak">弱電</option>
+      <option value="water">給水</option><option value="drain">排水</option><option value="fire">消防</option><option value="vent">通風</option>
+    </select></label>
+  </header>
+  <div id="panes">
+  <div id="stage">
+    <svg id="plan" class="pane" xmlns="http://www.w3.org/2000/svg" aria-label="平面圖"><g id="view"></g></svg>
+    <div id="legend" class="closed"><button id="legBtn" aria-expanded="false">圖例 <span id="legArrow">▸</span></button><ul id="legList"></ul></div>
+    <div id="title"></div>
+    <div id="sysNote" hidden></div>
+    <div id="pickHint"><b id="hintT">請先選樓層</b><span id="hintS">從上方「樓層」選單挑一層</span></div>
+    <div id="scale"><span id="scaleTxt"></span><div id="scaleBar"></div></div>
+    <div class="zoom" id="zoom">
+      <button class="btn" id="zin" aria-label="放大">＋</button>
+      <button class="btn" id="zout" aria-label="縮小">－</button>
+      <button class="btn" id="zfit" aria-label="全圖" style="font-size:14px">全圖</button>
+    </div>
+  </div>
+  <div id="stage2" hidden>
+    <svg id="sheet" class="pane" xmlns="http://www.w3.org/2000/svg" aria-label="系統說明"><g id="sheetView"></g></svg>
+    <div id="sheetTitle"></div>
+    <button class="btn" id="sheetClose" aria-label="關閉系統說明">✕ 關閉</button>
+    <div id="sheetHint"><b>系統說明</b><span>從下方「系統說明」選一張圖</span></div>
+    <div class="zoom" id="zoom2">
+      <button class="btn" id="szin" aria-label="放大">＋</button>
+      <button class="btn" id="szout" aria-label="縮小">－</button>
+      <button class="btn" id="szfit" aria-label="全圖" style="font-size:14px">全圖</button>
+    </div>
+  </div>
+  </div>
+  <footer>
+    <select class="fsel" id="modeSel" aria-label="圖面文字">
+      <option value="both">面積＋名稱</option><option value="name">只有名稱</option><option value="none">全部隱藏</option></select>
+    <select class="fsel" id="sheetSel" aria-label="系統說明"></select>
+    <select class="fsel" id="splitSel" aria-label="視窗分割">
+      <option value="off">不分割</option><option value="tb">上下分割</option><option value="lr">左右分割</option></select>
+    <button class="btn" id="cvd" aria-pressed="false">色盲配色</button>
+  </footer>
+</div>
+<div id="home">
+  <header><h1>搶救台服<b>最後工程師</b></h1></header>
+  <h2>選擇工地</h2>
+  <ul id="sites"></ul>
+  <p id="ver"></p>
+</div>
+<div id="help" hidden role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div>
+  <h3 id="helpTitle">之後更新 App 被擋住時</h3>
+  <p id="helpBrand"></p>
+  <ol id="helpSteps"></ol>
+  <div class="row"><button class="btn" id="helpOk">關閉</button><button class="btn" id="helpGo" hidden>前往設定</button></div>
+</div></div>
+<div id="upd" hidden role="dialog" aria-modal="true" aria-labelledby="updTitle"><div>
+  <h3 id="updTitle"></h3><p id="updText"></p><div id="updBtns"></div>
+</div></div>
+<script>window.WEB_VERSION = "1.8";</script>
+<script src="data/plans.js"></script>
+<script src="data/sheets.js"></script>
+<script src="data/arch.js"></script>
+<script src="app.js"></script>
+<script src="native.js"></script>
+</body>
+</html>
