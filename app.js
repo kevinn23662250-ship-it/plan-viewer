@@ -15,7 +15,9 @@ const store = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
-let mode = store.get("mode", "both");
+let mode = store.get("mode", "both");                 // 底圖的字：both 面積＋名稱、name 只有名稱、base 都不顯示、none 連系統的字也不顯示
+let noWire = store.get("wire", "1") === "0";          // 迴路隱藏：系統只留圖示
+const named = () => mode === "both" || mode === "name";
 let cvd = store.get("cvd", "0") === "1";
 let plan = null, labels = [];
 
@@ -129,13 +131,15 @@ function openSite(s) {
     ss.appendChild(og);
   }
   ss.disabled = !groups.size;
+  if (QTY[s.name]) $("kindSel").appendChild(qtyOpt); else qtyOpt.remove();
+  qOn = false; qPick = null; qFrom = ""; qPos = [0, 0];
   setSheet("");
   // 進工地先不顯示圖，等選了樓層才出現圖和系統選單
   fl.value = "";
   curIdx = null; prev = null;
   setKind("plan");
 }
-// 圖面類別：平面圖（各樓層）／建築圖（建築、裝潢：每張 DXF 一個選項）／施工圖（接地…：圖片）
+// 圖面類別：平面圖（各樓層）／建築圖（建築、裝潢：每張 DXF 一個選項）／施工圖（接地…：圖片）／數量表（設備數量）
 const ARCH_DOCS = window.ARCH_DOCS || [];
 const SHEETS = window.SHEETS || [], MEP_LEGEND = window.MEP_LEGEND || {};
 let kind = "plan", curIdx = null;
@@ -176,9 +180,21 @@ function setKind(k) {
   kind = k;
   $("kindSel").value = k;
   $("floorPick").hidden = k !== "plan";
-  $("archPick").hidden = k === "plan";
+  $("archPick").hidden = k === "plan" || k === "qty";
   $("itemPick").hidden = true;
-  if (k === "plan") {
+  $("app").classList.toggle("qtyon", k === "qty");
+  $("qty").hidden = k !== "qty";
+  $("sysSel").options[0].textContent = k === "qty" ? "全部系統" : "無（全關）";
+  $("sysSel").value = k === "qty" ? qSys : sys;
+  if (k !== "plan" || curIdx == null) { qOn = false; qList(); }
+  layout();
+  if (k === "qty") {
+    archId = null;
+    $("toc").hidden = true;
+    setMeas(false);
+    $("app").classList.remove("noplan", "archon");
+    qDraw();
+  } else if (k === "plan") {
     if (curIdx != null) load(curIdx);
     else showHint("請先選樓層", "從上方「樓層」選單挑一層");
   } else {
@@ -227,7 +243,7 @@ function showToc() {
 }
 $("tocBtn").onclick = showToc;
 $("tocClose").onclick = () => { $("toc").hidden = true; };
-$("kindSel").onchange = e => setKind(e.target.value);
+$("kindSel").onchange = e => { qView = "tab"; qFrom = ""; setKind(e.target.value); };
 $("archSel").onchange = e => loadArch(e.target.value);
 // 建築圖每張一個檔（data/arch/<id>.js）、施工圖每張一個圖片（data/work/<id>.png），選到才載入
 const archCache = {}, archWait = {};
@@ -342,6 +358,7 @@ function load(idx) {
   el("path", { d: plan.lines, class: "lines" }, view);
   if (plan.gaps) el("path", { d: plan.gaps, class: "gaps" }, view);
   const lg = el("g", { class: "lab" }, view);
+  const zh = plan.labels.some(l => l[4].includes("平方公尺"));
   labels = plan.labels.map(([x, y, s, n, a, r, hw]) => {
     const g = el("g", {}, lg);
     const t1 = el("text", { x, class: "n" }, g);
@@ -349,17 +366,19 @@ function load(idx) {
     let t2 = null;
     if (a) { t2 = el("text", { x, class: "a" }, g); t2.textContent = a; }
     r = r ?? s * n.length / 1.7;
-    return { g, t1, t2, x, y, s, n, a, r, hw: hw ?? r };
+    return { g, t1, t2, x, y, s, n, a, r, hw: hw ?? r, ways: zh && waysOf(a) };
   });
-  for (const [x, y, t] of plan.notes) {
+  for (const [x, y, t, rot] of plan.notes) {
     const e = el("text", { x, y, class: "note", "font-size": 18, "stroke-width": 3.5 }, lg);
     e.textContent = t;
+    if (rot) e.setAttribute("transform", `rotate(-90 ${x} ${y})`);   // 直的梁：編號順著梁寫
   }
   mepG = el("g", { id: "mep" }, view);
   $("title").textContent = `${plan.site} ${plan.title}`;
   setSys(sys, true);
   paintColors();
   PV.fit();
+  spotFit();
 }
 
 // ---- 縮放與平移：平面圖、系統說明各有一個畫面，各自縮放拖曳 ----
@@ -479,6 +498,7 @@ function snapTo(x, y) {
   }
   return best ? [...best, true] : [x, y, false];
 }
+const units = () => labels.some(l => l.ways) ? ["公尺", "公分"] : ["m", "cm"];      // 文林段平面圖上的字都用中文
 const cmTxt = v => v < 100 ? (Math.round(v * 10) / 10).toFixed(v < 10 ? 1 : 0) : Math.round(v).toString();
 function measDraw() {
   const g = $("meas"), { k, x, y } = PV.cur;
@@ -491,7 +511,7 @@ function measDraw() {
     let a = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
     if (a > 90 || a <= -90) a += 180;                  // 字不要倒過來
     const t = el("text", { x: (ax + bx) / 2, y: (ay + by) / 2 - 10, transform: len > 60 ? `rotate(${a} ${(ax + bx) / 2} ${(ay + by) / 2})` : "" }, g);
-    t.textContent = `${cmTxt(measLen()[0])} cm`;
+    t.textContent = `${cmTxt(measLen()[0])} ${units()[1]}`;
   }
   s.forEach(([px, py], i) => {
     el("circle", { cx: px, cy: py, r: 11, class: "mr" }, g);
@@ -508,8 +528,8 @@ function measInfo() {
   $("measClr").hidden = !meas.length;
   if (!measOn) return;
   if (meas.length < 2) { $("measTxt").textContent = meas.length ? "再點第二點" : "點第一點"; return; }
-  const [d, dx, dy] = measLen();
-  $("measTxt").textContent = `${cmTxt(d)} cm` + (d >= 100 ? `（${(d / 100).toFixed(2)} m）` : "") +
+  const [d, dx, dy] = measLen(), [big, small] = units();
+  $("measTxt").textContent = `${cmTxt(d)} ${small}` + (d >= 100 ? `（${(d / 100).toFixed(2)} ${big}）` : "") +
     (Math.min(dx, dy) >= 0.5 ? `　橫 ${cmTxt(dx)}・直 ${cmTxt(dy)}` : "");
 }
 function setMeas(on) {
@@ -538,17 +558,54 @@ $("measBtn").onclick = () => setMeas(!measOn);
 $("measClr").onclick = () => { meas = []; measInfo(); measDraw(); };
 $("measEnd").onclick = () => setMeas(false);
 
+// 面積用中文單位的圖（文林段）：一行放不下就拆成兩、三行，還是放不下才只留名稱
+const em = t => [...t].reduce((n, c) => n + (c > "\u2e7f" ? 1 : c === " " || c === "." ? 0.3 : 0.56), 0);
+function waysOf(a) {
+  const two = a.split("  ");
+  const all = [[two.join(" ")], two, two.flatMap(t => t.endsWith(" 平方公尺") ? [t.slice(0, -5), "平方公尺"] : [t])];
+  return a ? all.filter((w, i) => !i || w.length > all[i - 1].length).map(rows => ({ rows, em: Math.max(...rows.map(em)) })) : [];
+}
+function fitLabel(L, k) {
+  const W = 2 * L.hw * k * 0.85, H = 2 * L.r * k * 0.85;   // 房間在標字那裡可用的寬、高 px
+  const f0 = Math.min(W / Math.max(L.n.length, 2), Math.max(L.s * k, 13));
+  let best = null;
+  if (mode === "both") for (const way of L.ways) {
+    const f2 = Math.min(f0 * 0.72, W / way.em), high = 1.4 + 1.2 * (way.rows.length - 1);
+    const q = Math.min(1, H / (f0 + high * f2));
+    if (f0 * q >= 8 && f2 * q >= 7 && (!best || f2 * q > best.f2 * 1.08)) best = { f: f0 * q, f2: f2 * q, high, way };
+  }
+  const f = best ? best.f : Math.min(f0, H), show = named() && f >= 8;
+  L.g.style.display = show ? "" : "none";
+  if (!show) return;
+  const y = L.y - (best ? best.high * best.f2 / 2 : 0) / k;
+  L.t1.setAttribute("font-size", f / k);
+  L.t1.setAttribute("stroke-width", f * 0.2 / k);
+  L.t1.setAttribute("y", y);
+  if (!L.t2) return;
+  L.t2.style.display = best ? "" : "none";
+  if (!best) return;
+  if (L.way !== best.way) {
+    L.way = best.way; L.t2.textContent = "";
+    for (const row of L.way.rows) el("tspan", { x: L.x }, L.t2).textContent = row;
+  }
+  L.t2.setAttribute("font-size", best.f2 / k);
+  L.t2.setAttribute("stroke-width", best.f2 * 0.2 / k);
+  [...L.t2.children].forEach((t, i) => t.setAttribute("y", y + (f * 0.5 + best.f2 * (0.9 + 1.2 * i)) / k));
+}
+
 // 平面圖：字的大小跟著縮放
 function planApply(k) {
   measDraw();
+  spotDraw();
   if (archId) archTitle(k);
   // 太小看不清楚的字先藏起來，放大後再出現
   // 字的大小跟著房間：縮小時至少維持 13px 好讀，但不超出房間；房間太小放不下就先藏起來
   for (const L of labels) {
+    if (L.ways) { fitLabel(L, k); continue; }
     const room = 2 * L.hw * k * 0.85;                     // 房間在標字那一列可用的寬度 px（窄長房間看寬度）
     const tall = 2 * L.r * k * 0.8 / (L.a && mode === "both" ? 1.9 : 1);   // 字也不能比房間高
     const f = Math.min(room / Math.max(L.n.length, 2), tall, Math.max(L.s * k, 13));
-    const show = mode !== "none" && f >= 8;
+    const show = named() && f >= 8;
     L.g.style.display = show ? "" : "none";
     if (!show) continue;
     const f2 = L.a ? Math.min(f * 0.72, room / (L.a.length * 0.58)) : 0;
@@ -568,7 +625,7 @@ function planApply(k) {
   for (const T of archTexts) T.e.style.display = T.h * TXT * k < 2.5 ? "none" : "";
   const nf = plan?.tags ? Math.max(18, 10 / k) : 18;     // 梁號、柱號等編號：縮小看也維持 10px，不藏
   view.querySelectorAll(".note").forEach(e => {
-    e.style.display = mode === "none" || nf * k < 7 ? "none" : "";
+    e.style.display = !named() || nf * k < 7 ? "none" : "";
     e.setAttribute("font-size", nf); e.setAttribute("stroke-width", nf / 5);
   });
   for (const T of mepTexts) T.e.style.display = mode === "none" || T.h * TXT * k < 4 ? "none" : "";
@@ -576,14 +633,15 @@ function planApply(k) {
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
   const m = steps.find(v => v * 100 * k >= 60) ?? 50;
   $("scaleBar").style.width = `${m * 100 * k}px`;
-  $("scaleTxt").textContent = m < 1 ? `${m * 100} cm` : `${m} m`;
+  const [big, small] = units();
+  $("scaleTxt").textContent = m < 1 ? `${m * 100} ${small}` : `${m} ${big}`;
 }
 const PV = makeViewer(svg, view, planApply);
 const SV = makeViewer($("sheet"), sheetView);
 active = PV;
 $("zin").onclick = () => PV.zoomC(1.6);
 $("zout").onclick = () => PV.zoomC(1 / 1.6);
-PV.fitAll = () => { PV.rect = null; PV.fit(); };
+PV.fitAll = () => { PV.rect = null; PV.fit(); spotFit(); };
 $("zfit").onclick = PV.fitAll;
 $("szin").onclick = () => SV.zoomC(1.6);
 $("szout").onclick = () => SV.zoomC(1 / 1.6);
@@ -591,28 +649,33 @@ $("szfit").onclick = () => SV.fit();
 let prev = null;
 addEventListener("keydown", e => {
   if (!$("home").hidden) return;
+  if (kind === "qty") { if (e.key === "Escape") qtyBack(); return; }
   if (e.key === "+" || e.key === "=") active.zoomC(1.4);
   else if (e.key === "-") active.zoomC(1 / 1.4);
   else if (e.key === "0") (active.fitAll || active.fit)();
-  else if (e.key === "Escape") { if (!$("toc").hidden && archId) $("toc").hidden = true; else if (measOn) setMeas(false); }
+  else if (e.key === "Escape") { if (!$("toc").hidden && archId) $("toc").hidden = true; else if (measOn) setMeas(false); else qtyBack(); }
 });
 
 // ---- 系統說明與視窗分割 ----
 let split = store.get("split", "off"), sheetIdx = "";
+let qOn = false;                                       // 設備清單開著：跟系統說明用同一塊，一次只開一個
 function layout() {
   const has = sheetIdx !== "";
-  $("panes").className = split !== "off" ? `split-${split}` : "";
-  $("stage").hidden = split === "off" && has;          // 不分割時，選了系統說明就整頁看說明
-  $("stage2").hidden = split === "off" && !has;
-  $("sheetHint").hidden = has;
+  // 沒分割也先分一半給清單；直拿的手機左右分割太窄，清單改放下面。都不改存起來的設定
+  const sp = qOn && (split === "off" || split === "lr" && innerWidth < 640) ? (innerWidth > innerHeight ? "lr" : "tb") : split;
+  $("panes").className = (sp !== "off" ? `split-${sp}` : "") + (qOn ? " ql" : "");
+  $("stage").hidden = sp === "off" && has;             // 不分割時，選了系統說明就整頁看說明
+  $("stage2").hidden = sp === "off" && !has;
+  $("sheetHint").hidden = has || qOn;
   $("zoom2").hidden = !has;
   $("sheetClose").hidden = !has;
   $("sheetSel").classList.toggle("on", has);
-  $("splitSel").classList.toggle("on", split !== "off");
-  $("splitSel").value = split;
+  $("splitSel").classList.toggle("on", sp !== "off");
+  $("splitSel").value = sp;
 }
 function setSheet(v) {
   sheetIdx = v === "" ? "" : +v;
+  if (sheetIdx !== "" && qOn) { qOn = false; qList(); }
   $("sheetSel").value = v;
   if (sheetIdx === "") { SV.on = false; sheetView.textContent = ""; $("sheetTitle").textContent = ""; }
   layout();
@@ -620,16 +683,69 @@ function setSheet(v) {
 }
 $("sheetSel").onchange = e => setSheet(e.target.value);
 $("sheetClose").onclick = () => setSheet("");
-$("splitSel").onchange = e => { split = e.target.value; store.set("split", split); layout(); };
+$("splitSel").onchange = e => {
+  split = e.target.value; store.set("split", split);
+  if (split === "off" && qOn) qOpen(false); else layout();
+};
+addEventListener("resize", () => { if (qOn) layout(); });
 layout();
 
 // ---- 控制列 ----
+const MODES = [["both", "面積＋名稱"], ["name", "隱藏面積", "只看房間名稱"],
+               ["base", "底圖隱藏", "房間名稱、面積都不顯示，系統的字還在"], ["none", "全部隱藏", "系統的字也不顯示"]];
+function modeLabel() {                                // 按鈕上寫目前的顯示方式；迴路隱藏開著就多寫一行
+  $("modeBtn").textContent = MODES.find(x => x[0] === mode)[1];
+  if (noWire) $("modeBtn").appendChild(document.createElement("small")).textContent = "迴路隱藏";
+}
 function setMode(m) {
-  mode = m; store.set("mode", m);
-  $("modeSel").value = m;
+  mode = MODES.some(x => x[0] === m) ? m : "both"; store.set("mode", mode);
+  modeLabel();
   PV.apply();
 }
-$("modeSel").onchange = e => setMode(e.target.value);
+function setWire(hide) {
+  noWire = hide; store.set("wire", hide ? "0" : "1");
+  view.classList.toggle("nowire", hide);
+  modeLabel();
+  sysMsg(hide && sys === "none" ? "先從上方選一個系統，再看迴路隱藏的效果" : null);
+}
+function openModeMenu() {
+  const menu = $("modeMenu"), box = menu.firstElementChild, at = $("modeBtn").getBoundingClientRect();
+  box.textContent = "";
+  const add = (role, on, t, sub, fn) => {
+    const b = document.createElement("button"), s = document.createElement("span");
+    b.setAttribute("role", role); b.setAttribute("aria-checked", on);
+    s.textContent = t;
+    if (sub) s.appendChild(document.createElement("small")).textContent = sub;
+    b.append(document.createElement("i"), s);
+    b.onclick = fn;                                   // 點完由外層的 onclick 關掉選單
+    box.appendChild(b);
+  };
+  for (const [v, t, sub] of MODES) add("menuitemradio", v === mode, t, sub, () => setMode(v));
+  box.appendChild(document.createElement("hr"));
+  add("menuitemcheckbox", noWire, "迴路隱藏", "只留插座、燈具等圖示", () => setWire(!noWire));
+  menu.hidden = false;
+  $("modeBtn").setAttribute("aria-expanded", "true");
+  box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 8))}px`;
+  box.style.bottom = `${innerHeight - at.top + 6}px`;
+  box.style.maxHeight = `${at.top - 14}px`;
+  box.querySelector("[aria-checked=true]").focus();
+}
+function closeModeMenu() {
+  if ($("modeMenu").hidden) return;
+  $("modeMenu").hidden = true;
+  $("modeBtn").setAttribute("aria-expanded", "false");
+  $("modeBtn").focus();
+}
+$("modeBtn").onclick = openModeMenu;
+$("modeMenu").onclick = closeModeMenu;                // 點選單外面也是關掉
+$("modeMenu").onkeydown = e => {
+  const all = [...$("modeMenu").querySelectorAll("button")], i = all.indexOf(document.activeElement);
+  const go = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key];
+  if (go != null) { all.at(go % all.length).focus(); e.preventDefault(); }
+  else if (e.key === "Escape" || e.key === "Tab") { closeModeMenu(); e.preventDefault(); }
+  e.stopPropagation();
+};
+addEventListener("resize", closeModeMenu);
 // 機電系統（電氣、弱電、給水、排水、消防）：之後另外套在底圖上，目前先有選項
 const SYS = { none: "無", light: "電氣－照明", power: "電氣－插座", weak: "弱電", water: "給水", drain: "排水", fire: "消防", vent: "通風" };
 let sys = store.get("sys", "none"), noteTimer = 0;
@@ -641,7 +757,10 @@ function drawMep() {
   mepTexts = [];
   const d = plan.mep?.[sys];
   view.classList.toggle("mepon", !!d);
-  if (d) mepTexts = drawVec(d, mepG, "mep");
+  if (d) {                                            // 迴路（線、箭頭、線徑）自己一組在下面，圖示在上面
+    const w = d.wire ? drawVec(d.wire, el("g", { class: "mepw" }, mepG), "mep") : [];
+    mepTexts = [...w, ...drawVec(d, mepG, "mep")];
+  }
   paintColors();
   PV.apply();
 }
@@ -649,14 +768,228 @@ function setSys(s, quiet) {
   sys = SYS[s] ? s : "none"; store.set("sys", sys);
   $("sysSel").value = sys;
   drawMep();
-  const note = $("sysNote");
+  qList();
+  if (!quiet) spotFit();
+  sysMsg(null, quiet);
+}
+function sysMsg(t, quiet) {                           // 圖上方的短訊息：選了系統卻看不到東西時，說明原因
+  const note = $("sysNote"), d = plan?.mep?.[sys];
+  const has = p => p && (p.strokes.length || p.fills.length || p.texts.length);
+  if (!t && plan && sys !== "none") {
+    if (!d) t = quiet ? "" : `${plan.floor} 的${SYS[sys]}圖還沒套上`;
+    else if (!has(d) && !has(d.wire)) t = `${plan.floor} 的圖上沒有${SYS[sys]}`;
+    else if (noWire && !has(d)) t = `${plan.floor} 的${SYS[sys]}只有迴路，沒有圖示`;
+  }
   clearTimeout(noteTimer);
-  if (sys === "none" || !plan || plan.mep?.[sys] || quiet) { note.hidden = true; return; }
-  note.textContent = `${plan.floor} 的${SYS[sys]}圖還沒套上`;
-  note.hidden = false;
+  note.hidden = !t;
+  if (!t) return;
+  note.textContent = t;
   noteTimer = setTimeout(() => note.hidden = true, 2500);
 }
-$("sysSel").onchange = e => { setLeg(false); setSys(e.target.value); };
+$("sysSel").onchange = e => {
+  qSys = e.target.value;
+  if (kind === "qty") {
+    if (qSys !== "none") store.set("sys", sys = qSys);   // 看「全部系統」時，平面圖原本開的系統不動
+    qPick = null; qView = "tab"; qPos = [0, 0];
+    qDraw();
+    return;
+  }
+  setLeg(false); setSys(qSys);
+};
+
+// ---- 設備數量：全棟總表 → 長條圖 → 跳到那一層（圈出位置＋那一層的清單），三個畫面用同一份數字 ----
+// 名稱和小圖示在 MEP_QTY，每一層的位置在 plan.mep[系統].qty（tools/mep_overlay.py 照圖面上的符號數出來的）
+const QTY = window.MEP_QTY || {};                      // {工地: {系統: [{t 名稱, s 圖例上的全名, note 提醒, same 哪個系統也有畫, 小圖示…}]}}
+const qtyOpt = $("kindSel").querySelector("[value=qty]"), qWide = matchMedia("(min-width:900px)");   // 寬螢幕：總表和長條圖並排
+let qSys = sys, qPick = null, qView = "tab", qFrom = "";   // 總表看哪個系統（none＝全部）、選到的設備 {s, i}、總表或長條圖、從哪個畫面跳到圖上
+let qRowsNow = [], qCols = [], qPos = [0, 0], qHinted = false, spots = [];
+const qItems = s => QTY[site?.name]?.[s] || [];
+const qAt = (p, s, i) => p.mep?.[s]?.qty?.[i] || [];   // [[中心 x, 中心 y, 寬, 高], ...]
+const qIs = (s, i) => qPick?.s === s && qPick.i === i;
+const qBare = t => t.replace(/[\s()（）]/g, "");
+const qSpec = it => [qBare(it.s) !== qBare(it.t) && it.s, it.note && `※ ${it.note}`].filter(Boolean).join("\n");   // 圖例上的全名（跟名稱一樣就不重複寫）、提醒
+const mk = (t, props, ...kids) => { const e = Object.assign(document.createElement(t), props); e.append(...kids); return e; };
+function qName(it, ...more) {                          // 名稱：括號裡的用途小一點，放不下就整段換行
+  const [a, b] = it.t.split(/(?=（)/);
+  return mk("span", {}, a, ...(b ? [mk("span", { className: "qp", textContent: b })] : []), ...more);
+}
+function qIcon(it) {                                   // 小圖示：照比例縮成 26px
+  const f = 26 / Math.max(it.w, it.h), s = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ viewBox: `0 0 ${it.w} ${it.h}`, width: it.w * f, height: it.h * f })) s.setAttribute(k, v);
+  drawVec(it, s, "sym");
+  return mk("i", { className: "qi" }, s);
+}
+function qDraw() {                                     // 全棟總表：每種設備一列、每層一欄，多的排前面
+  const all = qSys === "none", tb = mk("tbody"), notes = new Map(), groups = [];
+  for (const s in SYS) {
+    if (s === "none" || !(all || s === qSys)) continue;
+    const rows = qItems(s).map((it, i) => {
+      const n = site.items.map(x => qAt(plans[x], s, i).length);
+      return { s, i, it, n, sum: n.reduce((a, b) => a + b, 0) };
+    });
+    groups.push([s, rows.filter(r => !all || !r.it.same).sort((a, b) => b.sum - a.sum)]);
+    if (all) for (const r of rows) if (r.it.same) {    // 全部一起看時，兩張圖都有畫的只列一次
+      const k = `在${SYS[s]}圖也有畫，是同一批，只列在${SYS[r.it.same]}`;
+      notes.set(k, [...(notes.get(k) || []), r.it.t]);
+    }
+  }
+  qRowsNow = groups.flatMap(g => g[1]);
+  qCols = site.items.map((x, c) => c).filter(c => qRowsNow.some(r => r.n[c]));     // 這個系統整層都沒有的樓層不列
+  if (!qRowsNow.some(r => qIs(r.s, r.i))) qPick = qWide.matches && qRowsNow[0] ? { s: qRowsNow[0].s, i: qRowsNow[0].i } : null;
+  const flo = c => plans[site.items[c]].floor, span = qCols.length + 2;
+  const sel = $("qSel"); sel.textContent = "";
+  for (const [s, rows] of groups) {
+    if (all) tb.append(mk("tr", { className: "sec" }, mk("td", { colSpan: span }, mk("div", { textContent: SYS[s] }))));
+    const og = all ? sel.appendChild(mk("optgroup", { label: SYS[s] })) : sel;
+    for (const r of rows) {
+      const name = mk("button", { className: "qn" }, qIcon(r.it), qName(r.it, ...(r.it.note ? [mk("em", { textContent: "※" })] : [])));
+      if (r.it.note) notes.set(r.it.note, [...(notes.get(r.it.note) || []), r.it.t]);
+      const sum = mk("button", { textContent: r.sum, ariaLabel: `${r.it.t} 全棟 ${r.sum} 個` });
+      name.q = sum.q = [r];
+      r.tr = mk("tr", {}, mk("th", { scope: "row" }, name), mk("td", {}, sum), ...qCols.map(c => {
+        if (!r.n[c]) return mk("td", { textContent: "–" });
+        const b = mk("button", { textContent: r.n[c], ariaLabel: `${flo(c)} ${r.it.t} ${r.n[c]} 個` });
+        b.q = [r, site.items[c]];
+        return mk("td", {}, b);
+      }));
+      tb.append(r.tr);
+      og.appendChild(mk("option", { value: `${r.s}.${r.i}`, textContent: r.it.t }));
+    }
+  }
+  const one = site.items.filter((x, j, a) => [a[j - 1], a[j + 1]].some(y => plans[y] && plans[y].mep === plans[x].mep)).map(x => plans[x].floor);
+  const foot = mk("div", {}, ...[...notes].map(([t, names]) => mk("p", { textContent: `※ ${names.join("、")}：${t}` })),
+    mk("p", { textContent: "數量是照圖面上的符號一個一個數的，只算個數，不算管線長度。" + (one.length ? `${one[0]}～${one.at(-1)} 共用一張圖，每層都有算。` : "") }));
+  $("qtyTab").replaceChildren(mk("table", {},
+    mk("thead", {}, mk("tr", {}, ...["設備", "合計", ...qCols.map(flo)].map(t => mk("th", { scope: "col", textContent: t })))),
+    tb, mk("tfoot", {}, mk("tr", {}, mk("td", { colSpan: span }, foot)))));
+  qShow(qView);
+}
+function qShow(v) {                                    // 切換總表／長條圖（寬螢幕兩個都在）
+  qView = qPick ? v : "tab";
+  $("qty").dataset.v = qView;
+  for (const r of qRowsNow) r.tr.classList.toggle("on", qIs(r.s, r.i));
+  if (qPick) qBars();
+  const t = $("qtyTab");
+  t.scrollTo(...qPos);
+  $("qHint").textContent = t.scrollWidth > t.clientWidth + 4 ? "點數字看位置，往左滑看更多樓層" : "點數字，跳到那一層看位置";
+  $("qHint").hidden = qHinted;
+}
+function qBars() {                                     // 長條圖：頂樓在上、筏基在下，跟建築物一樣
+  const r = qRowsNow.find(r => qIs(r.s, r.i)), max = Math.max(...r.n);
+  $("qSelIcon").replaceChildren(qIcon(r.it));
+  $("qSel").value = `${r.s}.${r.i}`;
+  $("qSpec").textContent = qSpec(r.it);
+  $("qSum").textContent = r.sum;
+  $("qBars").replaceChildren(...[...qCols].reverse().map(c => {
+    const bar = mk("i"), n = r.n[c], x = site.items[c];
+    bar.style.width = `${n / max * 80}%`;
+    return mk("button", { disabled: !n, ariaLabel: `${plans[x].floor} ${n} 個`, onclick: () => qJump(r, x) },
+      mk("span", { textContent: plans[x].floor }), mk("div", {}, ...(n ? [bar] : []), mk("b", { textContent: n })));
+  }));
+}
+function qJump(r, x) {                                 // 跳到那一層：圈出位置，下半部列出這一層的設備
+  qPick = { s: r.s, i: r.i }; qFrom = qWide.matches ? "tab" : qView; qHinted = true;
+  sys = r.s; store.set("sys", sys);
+  setSheet("");
+  qOn = true; curIdx = x;
+  setKind("plan");
+}
+$("qtyTab").onclick = e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const [r, x] = b.q;
+  if (x != null) return qJump(r, x);
+  qPick = { s: r.s, i: r.i };
+  if (!qWide.matches) $("qtyBar").scrollTop = 0;
+  qShow("bar");
+};
+$("qtyTab").onscroll = e => {
+  const t = e.target;
+  if (!t.clientWidth) return;                          // 藏起來時的歸零不算
+  qPos = [t.scrollLeft, t.scrollTop];
+  if (t.scrollLeft > 8) { qHinted = true; $("qHint").hidden = true; }
+};
+$("qSel").onchange = e => { const [s, i] = e.target.value.split("."); qPick = { s, i: +i }; qShow("bar"); };
+$("qTabBtn").onclick = () => qShow("tab");
+qWide.onchange = () => { if (kind === "qty") qDraw(); };
+
+function qList() {                                     // 圖上清單：這一層、這個系統有哪些設備，選到的圈出來
+  const can = kind === "plan" && plan && !!QTY[plan.site];
+  if (!can) qOn = false;
+  $("qtyBtn").hidden = !can;
+  $("qtyBtn").setAttribute("aria-pressed", qOn);
+  $("qlist").hidden = !qOn;
+  const list = s => qItems(s).map((it, i) => ({ it, i, n: qAt(plan, s, i).length })).filter(r => r.n).sort((a, b) => b.n - a.n);
+  const total = rows => rows.reduce((a, r) => a + r.n, 0), rows = qOn ? list(sys) : [];
+  spots = rows.some(r => qIs(sys, r.i)) ? qAt(plan, sys, qPick.i) : [];
+  spotDraw();
+  if (!qOn) return;
+  $("qlHead").textContent = `${plan.floor} ${sys === "none" ? "設備數量" : SYS[sys]}`;
+  $("qlSum").textContent = rows.length ? `共 ${total(rows)} 個` : "";
+  if (sys === "none") {                                // 還沒選系統：直接在清單裡挑
+    const all = Object.keys(SYS).map(s => [s, list(s)]).filter(([, a]) => a.length);
+    $("qlSum").textContent = "選一個系統";
+    $("qlRows").replaceChildren(...all.map(([s, a]) =>
+      mk("button", { onclick: () => { qSys = s; setLeg(false); setSys(s); } }, qIcon(a[0].it), mk("span", { textContent: SYS[s] }), mk("b", { textContent: total(a) }))));
+    return;
+  }
+  $("qlRows").replaceChildren(...rows.map(r => {
+    const on = qIs(sys, r.i), b = mk("button", { className: on ? "on" : "", onclick: () => {
+      qPick = on ? null : { s: sys, i: r.i };          // 再點一次就不圈
+      const top = $("qlRows").scrollTop;
+      qList();
+      $("qlRows").scrollTop = top;
+      spotFit();
+    } }, qIcon(r.it), qName(r.it, mk("small", { textContent: qSpec(r.it) })), mk("b", { textContent: r.n }));
+    b.setAttribute("aria-pressed", on);
+    return b;
+  }));
+  if (!rows.length) $("qlRows").append(mk("p", { textContent: `${plan.floor} 的${SYS[sys]}圖上沒有設備` }));
+  $("qlRows").scrollTop = 0;
+  $("qlRows").querySelector(".on")?.scrollIntoView({ block: "nearest" });
+}
+function qOpen(on) {                                   // 開關圖上清單
+  qOn = on; qFrom = "";
+  if (on && sheetIdx !== "") setSheet(""); else layout();
+  qList();
+  spotFit();
+}
+$("qtyBtn").onclick = () => qOpen(!qOn);
+$("qlClose").onclick = () => qOpen(false);
+$("qlAll").onclick = () => { qView = "tab"; setKind("qty"); };
+function qtyBack() {                                   // 返回鍵、Esc：清單 → 從哪來回哪去，長條圖 → 總表；都沒有就回 false
+  if (kind === "qty") {
+    if (qView === "tab" || qWide.matches) return false;
+    qShow("tab");
+    return true;
+  }
+  if (!qOn) return false;
+  if (qFrom) { qView = qFrom; setKind("qty"); } else qOpen(false);
+  return true;
+}
+window.qtyBack = qtyBack;
+function spotDraw() {                                  // 圈出位置：圈的粗細、大小照螢幕算，縮小也看得到
+  const g = $("spots"), { k, x, y } = PV.cur;
+  g.textContent = "";
+  if (!spots.length) return;
+  const many = spots.length > 10;                      // 很多個時圈小一點、細一點，才不會糊在一起
+  g.setAttribute("class", many ? "many" : "");
+  const d = spots.map(([u, v, w, h]) => {
+    const r = Math.max(many ? 8 : 11, Math.max(w, h) * k / 2 + (many ? 3 : 5));
+    return `M${u * k + x - r} ${v * k + y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+  }).join("");
+  el("path", { d }, g); el("path", { d }, g);          // 白邊在下、橘圈在上
+}
+function spotFit() {                                   // 有圈在畫面外（放大中，或設備在建築物外面）就縮到全部看得到
+  if (kind !== "plan" || !plan) return;
+  const b = svg.getBoundingClientRect(), { k, x, y } = PV.cur, m = 60;
+  const us = spots.flatMap(s => [s[0] - m, s[0] + m]), vs = spots.flatMap(s => [s[1] - m, s[1] + m]);
+  const x0 = Math.min(0, ...us), y0 = Math.min(0, ...vs), x1 = Math.max(plan.w, ...us), y1 = Math.max(plan.h, ...vs);
+  const rect = x0 < 0 || y0 < 0 || x1 > plan.w || y1 > plan.h ? [x0, y0, x1 - x0, y1 - y0] : null;   // 都在圖裡就用整張圖
+  if ((rect || !PV.rect) && spots.every(([u, v]) => u * k + x > 12 && v * k + y > 12 && u * k + x < b.width - 12 && v * k + y < b.height - 12)) return;
+  PV.rect = rect;
+  PV.fit();
+}
 $("cvd").onclick = () => { cvd = !cvd; store.set("cvd", cvd ? "1" : "0"); paintColors(); };
 function setLeg(open) {
   $("legend").classList.toggle("closed", !open);
@@ -676,6 +1009,7 @@ for (const s of sites) {
   li.appendChild(b);
   $("sites").appendChild(li);
 }
+view.classList.toggle("nowire", noWire);
 setMode(mode);
 const lastSite = sites.find(s => s.name === store.get("site", ""));   // 上次在看的工地直接打開
 if (lastSite) openSite(lastSite);

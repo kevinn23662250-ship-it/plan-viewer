@@ -50,9 +50,9 @@ h1 b{color:var(--accent)}
 :is(#floorSel,#archSel,#grpSel):invalid{background-color:#e7ebf0;color:#5b6676}
 /* 還沒選樓層（或在看還沒放圖的建築圖）：系統選單、圖例、縮放等都先藏起來 */
 #app.noplan :is(#sysPick,#legend,#title,#scale,#zoom,#sysNote){display:none!important}
-#app.noplan #modeSel{visibility:hidden;width:0;padding:0;margin:0 -5px;border:0}
+#app.noplan #modeBtn{display:none}
 #app.archon :is(#sysPick,#legend,#scale,#sysNote){display:none!important}
-#app.archon #modeSel{visibility:hidden;width:0;padding:0;margin:0 -5px;border:0}
+#app.archon #modeBtn{display:none}
 #pickHint{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:6px;
   color:#5b6676;font-size:17px;text-align:center;padding:20px}
 #pickHint b{font-size:22px;color:var(--ink)}
@@ -92,13 +92,30 @@ svg.pane.drag{cursor:grabbing}
   background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;background-size:5px 5px;background-repeat:no-repeat}
 .fsel:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .fsel option,.fsel optgroup{color:#111;background:#fff}
-#modeSel,.fsel.on{background-color:var(--accent);color:#111;font-weight:700;border-color:var(--accent);
+#modeBtn,.fsel.on{background-color:var(--accent);color:#111;font-weight:700;border-color:var(--accent);
   background-image:linear-gradient(45deg,transparent 50%,#111 50%),linear-gradient(135deg,#111 50%,transparent 50%)}
 .fsel:disabled{opacity:.45}
+/* 顯示內容選單（打勾式）：文字四選一，「迴路隱藏」另外開關，可以一起用 */
+#modeBtn{text-align:left;line-height:1.2;white-space:nowrap}
+#modeBtn small{display:block;font-size:12px;font-weight:700}
+#modeMenu{position:fixed;inset:0;z-index:8}
+#modeMenu>div{position:absolute;min-width:236px;max-width:calc(100vw - 16px);max-height:calc(100% - 16px);overflow:auto;background:#fff;color:var(--ink);
+  border-radius:12px;box-shadow:0 8px 28px rgba(10,14,20,.35);padding:6px 0}
+#modeMenu button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:10px;align-items:center;width:100%;
+  min-height:52px;padding:6px 18px 6px 12px;cursor:pointer;font-size:16px;font-weight:700}
+#modeMenu button:hover{background:#f1f4f8}
+#modeMenu button:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+#modeMenu button small{display:block;font-size:13px;font-weight:400;color:#5b6676;line-height:1.35}
+#modeMenu i{width:22px;height:22px;border:2px solid #8b97a8;border-radius:50%;display:grid;place-items:center}
+#modeMenu [role=menuitemcheckbox] i{border-radius:6px}
+#modeMenu [aria-checked=true] i{background:var(--accent);border-color:var(--accent)}
+#modeMenu [aria-checked=true] i::after{content:"";width:5px;height:10px;border:solid #111;border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+#modeMenu hr{border:0;border-top:1px solid #d9dfe7;margin:6px 0}
 .lines{fill:none;stroke:#333;stroke-width:.9px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
 /* 機電疊圖：底圖變淡，線路用系統色 */
 #view.mepon path[data-c]{opacity:.42}#view.mepon .lab{opacity:.5}#view.mepon .lines{stroke:#8a8a8a}#view.mepon path[fill="#191919"]{opacity:.55}
 .mepl{fill:none;stroke-width:1.4px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+#view.nowire .mepw{display:none}
 .mept text{paint-order:stroke;stroke:#fff;stroke-width:.25px;stroke-linejoin:round;font-weight:600}
 /* 整頁圖（昇位圖、接地、說明） */
 .page{fill:#fff;stroke:#c9d0da;stroke-width:1px;vector-effect:non-scaling-stroke}
@@ -148,6 +165,88 @@ svg.pane.drag{cursor:grabbing}
 #measBar{position:absolute;left:max(10px,env(safe-area-inset-left));bottom:52px;max-width:calc(100% - 76px);display:flex;flex-wrap:wrap;
   align-items:center;gap:6px 8px;background:rgba(28,36,48,.94);color:#fff;border-radius:10px;padding:6px 6px 6px 12px;font-size:16px}
 #measBar .btn{min-height:38px;padding:0 10px;font-size:14px}
+/* 設備數量：全棟總表（#qtyTab）、長條圖（#qtyBar）、圖上清單（#qlist）、圈出位置（#spots） */
+.zoom #qtyBtn{font-size:14px}
+.zoom #qtyBtn[aria-pressed=true]{background:var(--accent)}
+#spots{pointer-events:none}
+#spots path{fill:none;stroke:#fff;stroke-width:7px}
+#spots path+path{stroke:#e8710a;stroke-width:3.5px}
+#spots.many path{stroke-width:5px}#spots.many path+path{stroke-width:2.5px}
+.qi{flex:none;font-style:normal;display:grid;place-items:center;width:28px;height:28px}
+.qi .syml{stroke-width:1.6px}
+#app.qtyon :is(#panes,footer){display:none!important}
+#qty{grid-row:2/4;position:relative;min-height:0;background:#fff;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);--c1:160px}
+#qty[data-v=tab] #qtyBar,#qty[data-v=bar] :is(#qtyTab,#qHint){display:none}
+#qtyTab{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:max(44px,env(safe-area-inset-bottom))}
+#qtyTab table{border-collapse:separate;border-spacing:0;font-size:16px;font-variant-numeric:tabular-nums}
+#qtyTab :is(th,td){padding:0;height:47px;min-width:37px;text-align:center;font-weight:400;background:#fff;border-bottom:1px solid #edf0f4}
+#qtyTab td{color:#a8b2bf}
+#qtyTab button{all:unset;box-sizing:border-box;cursor:pointer;display:grid;place-items:center;width:100%;height:47px;padding:0 4px;color:var(--ink)}
+#qtyTab button:focus-visible,#qlRows button:focus-visible,#qBars button:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+#qtyTab tr>:first-child:not([colspan]){position:sticky;left:0;z-index:1;width:var(--c1);min-width:var(--c1);max-width:var(--c1);text-align:left;border-right:1px solid #d9dfe7}
+#qtyTab tr>:nth-child(2){position:sticky;left:var(--c1);z-index:1;min-width:48px;font-weight:700;background:#fff6ea}
+#qtyTab thead th{position:sticky;top:0;z-index:2;height:42px;font-size:14px;font-weight:700;background:#eef1f5;border-bottom-color:#c9d1dc;white-space:nowrap}
+#qtyTab thead tr>:first-child{z-index:3!important;padding-left:12px}
+#qtyTab thead tr>:nth-child(2){z-index:3!important;background:#fbe3c4}
+#qtyTab .qn{grid-template-columns:28px minmax(0,1fr);gap:7px;justify-items:start;padding:0 6px 0 8px;font-size:14px;line-height:1.25}
+#qtyTab .qn em{font-style:normal;color:#b45309;font-weight:700;font-size:11px;vertical-align:top}
+.qp{display:inline-block;color:#5b6676;font-size:.93em}
+#qtyTab tbody tr.on>*{background:#fff1e0}
+#qtyTab .sec td{height:auto;text-align:left;background:#dfe5ec;color:var(--ink);font-weight:700;font-size:15px}
+#qtyTab .sec div{position:sticky;left:0;display:inline-block;padding:7px 12px}
+#qtyTab tfoot td{border:0;text-align:left;color:#4a5566;font-size:14px;line-height:1.5}
+#qtyTab tfoot div{position:sticky;left:0;width:min(100vw,640px);padding:14px 14px 20px;white-space:normal}
+#qtyTab tfoot p{margin:0 0 8px}
+@media (hover:hover){#qtyTab td button:hover{background:#ffe2bf;font-weight:700}#qtyTab .qn:hover{text-decoration:underline}}
+#qHint{position:absolute;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:4;pointer-events:none;white-space:nowrap;
+  background:rgba(28,36,48,.92);color:#fff;font-size:14px;padding:7px 14px;border-radius:8px}
+#qtyBar{overflow:auto;padding:12px max(14px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+#qTabBtn{background:#fff;color:var(--ink);border-color:#8b97a8;font-weight:700;margin-bottom:10px}
+#qSelBox{display:flex;align-items:center;border:1px solid #8b97a8;border-radius:10px;min-height:48px;padding-left:12px;position:relative}
+#qSelBox:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+#qSelBox::after{content:"";position:absolute;right:16px;top:50%;width:8px;height:8px;border:solid #5b6676;border-width:0 2px 2px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
+#qSel{all:unset;flex:1;box-sizing:border-box;min-height:46px;line-height:46px;padding:0 36px 0 10px;font-size:17px;font-weight:700;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#qSel :is(option,optgroup){color:#111;background:#fff}
+#qSpec{margin:8px 4px 0;font-size:14px;color:#5b6676;line-height:1.45;white-space:pre-line}
+#qHero{padding:8px 4px 4px;font-size:15px;color:#5b6676;display:flex;align-items:baseline}
+#qHero span{margin-left:auto;font-size:14px}
+#qHero b{font-size:46px;line-height:1.1;color:var(--ink);margin:0 6px 0 8px}
+#qBars button{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;width:100%;height:36px;
+  padding:0 4px;border-radius:6px;font-size:15px;color:#4a5566}
+#qBars button div{display:flex;align-items:center;gap:8px;height:100%;border-left:1px solid #b9c2ce}
+#qBars button i{height:20px;background:#2563eb;border-radius:0 4px 4px 0}
+#qBars button b{color:var(--ink);font-variant-numeric:tabular-nums}
+#qBars button:disabled{cursor:default}#qBars button:disabled b{padding-left:8px;font-weight:400;color:#8b97a8}
+@media (hover:hover){#qBars button:not(:disabled):hover{background:#fff1e0}}
+#qlist{position:absolute;inset:0;z-index:3;background:#fff;display:flex;flex-direction:column}
+#qlTop{display:flex;align-items:center;gap:8px;padding:5px max(8px,env(safe-area-inset-right)) 5px 14px;border-bottom:1px solid #d9dfe7}
+#qlHead{flex:0 1 auto;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#qlSum{flex:none;margin-left:auto;font-size:14px;color:#5b6676;white-space:nowrap}
+#qlTop .btn{flex:none;background:#fff;color:var(--ink);border-color:#8b97a8;min-width:40px;min-height:40px;padding:0 10px;font-size:14px;font-weight:700}
+#qlRows{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#qlRows button{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;
+  min-height:46px;padding:4px max(16px,env(safe-area-inset-right)) 4px 12px;border-bottom:1px solid #edf0f4;font-size:16px;line-height:1.3}
+#qlRows button small{display:none;font-size:13px;color:#5b6676}
+#qlRows button b{font-size:20px;font-variant-numeric:tabular-nums}
+#qlRows .on{background:#fff1e0;box-shadow:inset 5px 0 0 var(--accent)}
+#qlRows .on small{display:block;white-space:pre-line}
+#qlRows p{margin:0;padding:22px 16px;color:#5b6676;text-align:center}
+#panes.ql #title{display:none}
+#panes.split-tb.ql{grid-template-rows:minmax(0,1.2fr) minmax(0,1fr)}
+#panes.split-lr.ql{grid-template-columns:minmax(0,1fr) min(55%,clamp(320px,34vw,440px))}
+@media (min-width:900px){
+  #qty{grid-template-columns:minmax(0,1fr) var(--c2);--c1:216px;--c2:clamp(320px,27vw,420px)}
+  #qty :is(#qtyTab,#qtyBar){display:block!important}
+  #qtyBar{border-left:1px solid #c9d1dc}#qTabBtn{display:none}
+  #qHint{left:calc((100% - var(--c2))/2)}
+  #qtyTab :is(th,td){min-width:40px}#qtyTab tr>:nth-child(2){min-width:52px}#qtyTab .qn{font-size:15px}
+}
+@media (max-height:430px){#zoom{display:grid;grid-template-columns:auto auto}}
+@media (max-height:500px) and (max-width:899px){          /* 橫拿的手機：長條圖放右邊 */
+  #qty[data-v=bar] #qtyBar{display:grid;grid-template:auto auto auto 1fr/minmax(0,5fr) minmax(0,7fr);gap:0 22px;justify-items:start}
+  #qSelBox{width:100%}#qHero{flex-wrap:wrap}#qHero span{flex-basis:100%}
+  #qBars{grid-area:1/2/6/3;width:100%}#qBars button{height:30px}#qBars button i{height:18px}
+}
 /* 建築圖：圖面目錄 */
 #tocBtn{display:none;position:absolute;left:max(10px,env(safe-area-inset-left));top:10px;background:rgba(28,36,48,.9)}
 #app.archon #tocBtn{display:block}
@@ -176,6 +275,7 @@ svg.pane.drag{cursor:grabbing}
   #sites b{grid-row:2;padding:0 14px}#sites small{grid-row:3;padding:2px 14px 0}footer{gap:6px;flex-wrap:nowrap}.btn{font-size:14px;padding:0 9px}
   footer{padding-left:6px;padding-right:6px}.fsel{flex:0 1 auto;font-size:13px;padding:0 18px 0 6px;background-position:calc(100% - 12px) 50%,calc(100% - 7px) 50%}
   #cvd{font-size:13px;padding:0 7px;white-space:nowrap}
+  #modeBtn{flex:none;padding-right:19px}#splitSel{flex-shrink:.1}
   #sheetTitle{font-size:13px;top:6px}
   .zoom{gap:6px}.zoom .btn{min-width:40px;min-height:40px}
   #title{display:none}
@@ -197,7 +297,7 @@ svg.pane.drag{cursor:grabbing}
     <button class="btn" id="back" aria-label="回工地清單">‹<span class="bt"> 工地</span></button>
     <div id="siteName"></div>
     <label class="pick"><b>圖面</b><select aria-label="圖面類別" id="kindSel">
-      <option value="plan">平面圖</option><option value="arch">建築圖</option><option value="work">施工圖</option></select></label>
+      <option value="plan">平面圖</option><option value="arch">建築圖</option><option value="work">施工圖</option><option value="qty">數量表</option></select></label>
     <label class="pick" id="floorPick"><b>樓層</b><select aria-label="樓層" id="floorSel" required></select></label>
     <label class="pick" id="archPick" hidden><b>類別</b><select aria-label="類別" id="grpSel" required></select></label>
     <label class="pick" id="itemPick" hidden><b>圖</b><select aria-label="圖" id="archSel" required></select></label>
@@ -208,7 +308,7 @@ svg.pane.drag{cursor:grabbing}
   </header>
   <div id="panes">
   <div id="stage">
-    <svg id="plan" class="pane" xmlns="http://www.w3.org/2000/svg" aria-label="平面圖"><g id="view"></g><g id="meas"></g></svg>
+    <svg id="plan" class="pane" xmlns="http://www.w3.org/2000/svg" aria-label="平面圖"><g id="view"></g><g id="spots"></g><g id="meas"></g></svg>
     <button class="btn" id="tocBtn">☰ 目錄</button>
     <div id="legend" class="closed"><button id="legBtn" aria-expanded="false">圖例 <span id="legArrow">▸</span></button><ul id="legList"></ul></div>
     <div id="title"></div>
@@ -217,6 +317,7 @@ svg.pane.drag{cursor:grabbing}
     <div id="measBar" hidden><b id="measTxt" aria-live="polite"></b><button class="btn" id="measClr">清除</button><button class="btn" id="measEnd">結束</button></div>
     <div id="scale"><span id="scaleTxt"></span><div id="scaleBar"></div></div>
     <div class="zoom" id="zoom">
+      <button class="btn" id="qtyBtn" aria-label="這一層的設備數量" aria-pressed="false" hidden>數量</button>
       <button class="btn" id="measBtn" aria-label="量距離" aria-pressed="false" hidden>量<br>距離</button>
       <button class="btn" id="zin" aria-label="放大">＋</button>
       <button class="btn" id="zout" aria-label="縮小">－</button>
@@ -234,11 +335,25 @@ svg.pane.drag{cursor:grabbing}
       <button class="btn" id="szout" aria-label="縮小">－</button>
       <button class="btn" id="szfit" aria-label="全圖" style="font-size:14px">全圖</button>
     </div>
+    <div id="qlist" hidden>
+      <div id="qlTop"><b id="qlHead"></b><span id="qlSum"></span><button class="btn" id="qlAll">全棟總表</button><button class="btn" id="qlClose" aria-label="關閉清單">✕</button></div>
+      <div id="qlRows"></div>
+    </div>
   </div>
+  </div>
+  <div id="qty" data-v="tab" hidden>
+    <div id="qtyTab"></div>
+    <div id="qHint"></div>
+    <div id="qtyBar">
+      <button class="btn" id="qTabBtn">‹ 全棟總表</button>
+      <label id="qSelBox"><span id="qSelIcon"></span><select id="qSel" aria-label="設備"></select></label>
+      <p id="qSpec"></p>
+      <div id="qHero">全棟<b id="qSum"></b>個<span>點長條看位置</span></div>
+      <div id="qBars"></div>
+    </div>
   </div>
   <footer>
-    <select class="fsel" id="modeSel" aria-label="圖面文字">
-      <option value="both">面積＋名稱</option><option value="name">只有名稱</option><option value="none">全部隱藏</option></select>
+    <button class="fsel" id="modeBtn" aria-haspopup="menu" aria-expanded="false" aria-label="顯示內容"></button>
     <select class="fsel" id="sheetSel" aria-label="系統說明"></select>
     <select class="fsel" id="splitSel" aria-label="視窗分割">
       <option value="off">不分割</option><option value="tb">上下分割</option><option value="lr">左右分割</option></select>
@@ -251,6 +366,7 @@ svg.pane.drag{cursor:grabbing}
   <ul id="sites"></ul>
   <p id="ver"></p>
 </div>
+<div id="modeMenu" hidden><div role="menu" aria-label="顯示內容"></div></div>
 <div id="help" hidden role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div>
   <h3 id="helpTitle">之後更新 App 被擋住時</h3>
   <p id="helpBrand"></p>
@@ -260,7 +376,7 @@ svg.pane.drag{cursor:grabbing}
 <div id="upd" hidden role="dialog" aria-modal="true" aria-labelledby="updTitle"><div>
   <h3 id="updTitle"></h3><p id="updText"></p><div id="updBtns"></div>
 </div></div>
-<script>window.WEB_VERSION = "1.10";</script>
+<script>window.WEB_VERSION = "1.11";</script>
 <script src="data/plans.js"></script>
 <script src="data/sheets.js"></script>
 <script src="data/arch.js"></script>

@@ -117,12 +117,14 @@ P.App?.addListener("resume", async () => {
   }
 });
 
-// 返回鍵：對話框 → 關閉；看圖中 → 回工地清單；在清單 → 離開 App
+// 返回鍵：對話框、目錄、量距離、設備清單 → 先關掉；看圖中 → 回工地清單；在工地清單 → 離開 App
 P.App?.addListener("backButton", () => {
   if (!$("help").hidden) $("helpOk").click();
   else if (!$("upd").hidden) closeUpd();
+  else if (!$("modeMenu").hidden) $("modeMenu").click();                                            // 先關顯示內容選單
   else if ($("home").hidden && !$("toc").hidden && !$("tocClose").hidden) $("tocClose").click();   // 先關目錄
   else if ($("home").hidden && !$("measBar").hidden) $("measEnd").click();                          // 再結束量距離
+  else if ($("home").hidden && window.qtyBack?.()) ;                                                // 設備清單、長條圖 → 上一個畫面
   else if ($("home").hidden) $("back").click();
   else P.App.exitApp();
 });

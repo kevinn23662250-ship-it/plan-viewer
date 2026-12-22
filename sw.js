@@ -1,8 +1,8 @@
-// 版本 1.10：內容變了瀏覽器才會換新
-const CACHE = "tf-1.10";
+// 版本 1.11：內容變了瀏覽器才會換新
+const CACHE = "tf-1.11-c97f93a7";
 const SHELL = ["./", "index.html", "app.js", "native.js", "data/plans.js", "data/sheets.js", "data/arch.js", "manifest.webmanifest", "icon-192.png", "apple-touch-icon.png"];
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
