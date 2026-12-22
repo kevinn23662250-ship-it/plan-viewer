@@ -121,6 +121,8 @@ P.App?.addListener("resume", async () => {
 P.App?.addListener("backButton", () => {
   if (!$("help").hidden) $("helpOk").click();
   else if (!$("upd").hidden) closeUpd();
+  else if ($("home").hidden && !$("toc").hidden && !$("tocClose").hidden) $("tocClose").click();   // 先關目錄
+  else if ($("home").hidden && !$("measBar").hidden) $("measEnd").click();                          // 再結束量距離
   else if ($("home").hidden) $("back").click();
   else P.App.exitApp();
 });
@@ -134,6 +136,30 @@ P.App?.addListener("backButton", () => {
 // iPhone Safari 不理會 user-scalable=no：雙指縮放只給圖用，不要整頁放大
 for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, e => e.preventDefault());
 document.addEventListener("dblclick", e => e.preventDefault(), { passive: false });
+
+// 網頁版登入（Cloudflare Access）：有網路但登入過期 → 清掉存在裝置裡的圖，回登入頁
+// 沒網路時不檢查，存過的圖照常看
+if (!native && window.WEB_VERSION) {
+  if (new URLSearchParams(location.search).has("login")) history.replaceState(null, "", location.pathname);
+  let busy = false;
+  window.checkSession = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const r = await fetch(`session.json?t=${Date.now()}`, { cache: "no-store", redirect: "manual" });
+      if (r.type === "opaqueredirect" || r.status === 401) {
+        // 離線程式一起移除，重新登入後才會整套重新存
+        for (const g of await navigator.serviceWorker?.getRegistrations() ?? []) await g.unregister();
+        for (const k of await caches.keys()) await caches.delete(k);
+        location.replace(`${location.pathname}?login=${Date.now()}`);
+        return;                                   // 換頁中，不要再檢查
+      }
+    } catch { /* 沒網路 */ }
+    busy = false;
+  };
+  checkSession();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkSession(); });
+}
 
 // 網頁版（iPhone、iPad、電腦）：離線快取；發新版時自動換新並重新整理一次
 if (!native && "serviceWorker" in navigator && window.WEB_VERSION && (location.protocol === "https:" || location.hostname === "localhost")) {

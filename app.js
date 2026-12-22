@@ -135,7 +135,7 @@ function openSite(s) {
   curIdx = null; prev = null;
   setKind("plan");
 }
-// 圖面類別：平面圖（各樓層）／建築圖（建築、裝潢：每張 DXF 一個選項）
+// 圖面類別：平面圖（各樓層）／建築圖（建築、裝潢：每張 DXF 一個選項）／施工圖（接地…：圖片）
 const ARCH_DOCS = window.ARCH_DOCS || [];
 const SHEETS = window.SHEETS || [], MEP_LEGEND = window.MEP_LEGEND || {};
 let kind = "plan", curIdx = null;
@@ -154,16 +154,19 @@ function fillSel(sel, ph, opts) {                     // 下拉選單：灰色�
 let archTexts = [], archId = null;                   // 建築圖：目前那張的文字（縮小時藏小字）
 function showHint(t, sub) {                            // 清掉圖，中間顯示提示
   plan = null; labels = []; mepTexts = []; archTexts = []; PV.on = false;
+  setUnit(0);
+  $("toc").hidden = true;
   view.textContent = "";
   $("hintT").textContent = t; $("hintS").textContent = sub;
   $("app").classList.add("noplan");
   $("app").classList.remove("archon");
 }
-// 建築圖：先選類別（建築、裝潢），再選那一類裡的圖（檔名）
+// 建築圖、施工圖：先選類別（建築、裝潢、接地…），再選那一類裡的圖
+const KIND_NAME = { arch: "建築圖", work: "施工圖" };
 let ARCH_GROUPS = [];
 function archGroups() {
   const m = new Map();
-  for (const a of ARCH_DOCS.filter(a => a.site === site.name)) {
+  for (const a of ARCH_DOCS.filter(a => a.site === site.name && (a.kind || "arch") === kind)) {
     if (!m.has(a.group)) m.set(a.group, []);
     m.get(a.group).push([a.id, a.name]);
   }
@@ -173,51 +176,114 @@ function setKind(k) {
   kind = k;
   $("kindSel").value = k;
   $("floorPick").hidden = k !== "plan";
-  $("archPick").hidden = k !== "arch";
+  $("archPick").hidden = k === "plan";
   $("itemPick").hidden = true;
   if (k === "plan") {
     if (curIdx != null) load(curIdx);
     else showHint("請先選樓層", "從上方「樓層」選單挑一層");
-  } else if (k === "work") {
-    showHint(`${site.name} 的施工圖還沒放進來`, "圖之後會隨 App 更新加進來");
   } else {
+    archId = null;
     ARCH_GROUPS = archGroups();
     fillSel($("grpSel"), "選類別", ARCH_GROUPS.map(([g], i) => [i, g]));
     if (ARCH_GROUPS.length) showHint("請先選類別", "從上方「類別」選單挑「" + ARCH_GROUPS.map(g => g[0]).join("」或「") + "」");
-    else showHint(`${site.name} 的建築圖還沒放進來`, "圖之後會隨 App 更新加進來");
+    else showHint(`${site.name} 的${KIND_NAME[k]}還沒放進來`, "圖之後會隨 App 更新加進來");
   }
 }
 $("grpSel").onchange = e => {
   const [name, items] = ARCH_GROUPS[+e.target.value];
   fillSel($("archSel"), "選圖", items);
   $("itemPick").hidden = false;
+  archId = null;
   showHint(`請選${name}的圖`, `從上方「圖」選單挑一張（共 ${items.length} 張）`);
+  if (kind === "arch") showToc();
 };
+// 圖面目錄：這一類每份圖的每一頁（圖號、圖名），點了直接開到那一頁
+let archPage = -1;
+function showToc() {
+  const items = ARCH_GROUPS[+$("grpSel").value]?.[1] || [], box = $("tocList");
+  box.textContent = "";
+  $("tocHead").textContent = `${ARCH_GROUPS[+$("grpSel").value][0]} 圖面目錄`;
+  $("tocClose").hidden = !archId;                      // 還沒開圖：目錄就是主畫面，不用關
+  let cur = null;
+  for (const [id, name] of items) {
+    const doc = ARCH_DOCS.find(a => a.id === id);
+    const h = document.createElement("h4");
+    h.textContent = name;
+    box.appendChild(h);
+    const rows = doc.toc.map(([no, t], i) => [no, t, i]).sort((a, b) => a[0].localeCompare(b[0], "en", { numeric: true }) || a[2] - b[2]);
+    for (const [no, t, i] of rows) {
+      const b = document.createElement("button"), n = document.createElement("b"), s = document.createElement("span");
+      n.textContent = no; s.textContent = t;
+      if (no) b.append(n);
+      b.append(s);
+      if (id === archId && i === archPage) { b.className = "on"; cur = b; }
+      b.onclick = () => loadArch(id, i);
+      box.appendChild(b);
+    }
+  }
+  $("toc").hidden = false;
+  box.scrollTop = 0;
+  cur?.scrollIntoView({ block: "center" });
+}
+$("tocBtn").onclick = showToc;
+$("tocClose").onclick = () => { $("toc").hidden = true; };
 $("kindSel").onchange = e => setKind(e.target.value);
 $("archSel").onchange = e => loadArch(e.target.value);
-// 建築圖每張一個檔（data/arch/<id>.js），選到才載入
+// 建築圖每張一個檔（data/arch/<id>.js）、施工圖每張一個圖片（data/work/<id>.png），選到才載入
 const archCache = {}, archWait = {};
 window.ARCH_LOADED = (id, d) => { archCache[id] = d; archWait[id]?.(d); };
-function loadArch(id) {
+function goPage(d, page) {                             // page < 0：整份圖一起看
+  PV.rect = page < 0 ? null : d.pages[page];
+  $("toc").hidden = true;
+  PV.fit();
+}
+function archTitle(k) {                                // 右上圖名：畫面中央是哪一頁就寫哪一頁，看整份時寫檔名
+  const d = archCache[archId], toc = ARCH_DOCS.find(a => a.id === archId)?.toc;
+  if (!d) return;
+  const [cx, cy] = PV.center(), x = (cx - PV.cur.x) / k, y = (cy - PV.cur.y) / k;
+  archPage = !toc ? -1 : d.pages.findIndex(([a, b, w, h]) =>
+    x >= a && x <= a + w && y >= b && y <= b + h && (d.pages.length === 1 || w * k > cx || h * k > cy));
+  const t = toc?.[archPage];
+  $("title").textContent = t ? t.join(" ").trim() : `${d.group} ${d.name}`;
+}
+function loadArch(id, page = -1) {
+  if (id === archId && page >= 0 && PV.on && archCache[id]) return goPage(archCache[id], page);   // 同一份圖：不用重畫
   archId = id;
+  $("archSel").value = id;
   const show = d => {
-    if (archId !== id || kind !== "arch") return;
+    if (archId !== id || kind === "plan") return;
     plan = null; labels = []; mepTexts = [];
     view.textContent = "";
     $("app").classList.remove("noplan");
     $("app").classList.add("archon");
-    $("title").textContent = `${d.group} ${d.name}`;
+    $("tocBtn").hidden = kind !== "arch";
+    setUnit(d.cm || 0);
     for (const [x, y, w, h] of d.pages) el("rect", { x, y, width: w, height: h, class: "page" }, view);
-    archTexts = drawVec(d, el("g", { class: "arch" }, view), "sh");
+    if (d.img) { archTexts = []; el("image", { href: d.img, width: d.w, height: d.h }, view); }
+    else archTexts = drawVec(d, el("g", { class: "arch" }, view), "sh");
     Object.assign(PV, { on: true, w: d.w, h: d.h });
-    PV.fit();
+    goPage(d, page);
   };
   if (archCache[id]) return show(archCache[id]);
   showHint("圖載入中…", "大張的圖要幾秒鐘");
+  const fail = () => {
+    if (archId !== id || kind === "plan") return;
+    const web = !!window.WEB_VERSION;
+    showHint("這張圖讀不到", web ? "請確認網路後再選一次" : "請更新 App 後再試");
+    window.checkSession?.();                        // 網頁版：可能是登入過期
+  };
+  const doc = ARCH_DOCS.find(a => a.id === id);
+  if (doc.img) {
+    const im = new Image();
+    im.onload = () => show(archCache[id] = { ...doc, pages: [[0, 0, doc.w, doc.h]] });
+    im.onerror = fail;
+    im.src = doc.img;
+    return;
+  }
   archWait[id] = show;
   const s = document.createElement("script");
   s.src = `data/arch/${id}.js`;
-  s.onerror = () => showHint("這張圖讀不到", "請更新 App 後再試");
+  s.onerror = () => { s.remove(); fail(); };
   document.head.appendChild(s);
 }
 
@@ -265,7 +331,9 @@ function load(idx) {
   $("app").classList.remove("archon");
   plan = plans[idx] || plans[0];
   curIdx = idx;
-  Object.assign(PV, { on: true, w: plan.w, h: plan.h });
+  Object.assign(PV, { on: true, w: plan.w, h: plan.h, rect: null });
+  setUnit(plan.cm || 0);
+  $("toc").hidden = true;
   $("app").classList.remove("noplan");
   $("floorSel").value = idx;
   view.textContent = "";
@@ -299,21 +367,22 @@ let active = null;                                    // 鍵盤 +/- 作用在最
 function makeViewer(svgEl, gEl, onApply) {
   const V = { cur: { k: 1, x: 0, y: 0 }, auto: true, prev: null, w: 1, h: 1, on: false };
   const bounds = () => svgEl.getBoundingClientRect();
-  V.fitK = () => {
+  V.fitK = (w = V.w, h = V.h) => {
     const r = bounds(), pad = Math.min(r.width, r.height) * 0.04 + 8;
-    return Math.min((r.width - 2 * pad) / V.w, (r.height - 2 * pad) / V.h);
+    return Math.min((r.width - 2 * pad) / w, (r.height - 2 * pad) / h);
   };
   V.apply = () => {
     if (!V.on) return;
     gEl.setAttribute("transform", `translate(${V.cur.x} ${V.cur.y}) scale(${V.cur.k})`);
     onApply?.(V.cur.k);
   };
-  V.fit = () => {
+  V.fit = () => {                                     // 有 V.rect（目錄選的那一頁）就只放那一頁
     V.auto = true;
     const r = bounds();
     if (!V.on || !r.width || !r.height) return;      // 畫面藏起來時先不算，出現時再置中
-    const k = V.fitK();
-    V.cur = { k, x: (r.width - V.w * k) / 2, y: (r.height - V.h * k) / 2 };
+    const [bx, by, bw, bh] = V.rect || [0, 0, V.w, V.h];
+    const k = V.fitK(bw, bh);
+    V.cur = { k, x: (r.width - bw * k) / 2 - bx * k, y: (r.height - bh * k) / 2 - by * k };
     V.prev = r; V.apply();
   };
   V.zoomAt = (f, sx, sy) => {
@@ -325,22 +394,29 @@ function makeViewer(svgEl, gEl, onApply) {
   };
   V.center = () => { const r = bounds(); return [r.width / 2, r.height / 2]; };
   V.zoomC = f => V.zoomAt(f, ...V.center());
-  const pts = new Map(); let last = null, lastTap = 0;
+  const pts = new Map(); let last = null, lastTap = 0, tap = null, grab = null;
   svgEl.addEventListener("pointerdown", e => {
     active = V;
     svgEl.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, [e.clientX, e.clientY]);
     svgEl.classList.add("drag");
     if (pts.size === 1) {
-      const now = Date.now();
-      if (now - lastTap < 300) { const r = bounds(); V.zoomAt(2, e.clientX - r.left, e.clientY - r.top); }
+      const now = Date.now(), b = bounds();
+      tap = { x: e.clientX, y: e.clientY };
+      grab = V.onGrab?.(e.clientX - b.left, e.clientY - b.top) || null;   // 量距離：抓住點拖曳微調
+      if (now - lastTap < 300 && !V.onTap) { const r = bounds(); V.zoomAt(2, e.clientX - r.left, e.clientY - r.top); }
       lastTap = now;
-    }
+    } else { tap = null; grab = null; }
     last = null;
   });
   svgEl.addEventListener("pointermove", e => {
     if (!pts.has(e.pointerId)) return;
     pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (tap) {                                        // 手指微微抖動不算拖曳
+      if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < (V.onTap ? 8 : 0)) return;
+      if (grab) { grab(e.clientX - tap.x, e.clientY - tap.y); return; }
+      tap = null;
+    }
     const r = bounds(), p = [...pts.values()];
     const mx = p.reduce((s, q) => s + q[0], 0) / p.length - r.left;
     const my = p.reduce((s, q) => s + q[1], 0) / p.length - r.top;
@@ -351,8 +427,14 @@ function makeViewer(svgEl, gEl, onApply) {
     }
     last = { mx, my, dist, n: p.length };
   });
-  const up = e => { pts.delete(e.pointerId); last = null; if (!pts.size) svgEl.classList.remove("drag"); };
-  svgEl.addEventListener("pointerup", up);
+  const up = e => { pts.delete(e.pointerId); last = null; if (!pts.size) { svgEl.classList.remove("drag"); tap = grab = null; } };
+  svgEl.addEventListener("pointerup", e => {
+    if (tap && V.onTap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 8) {
+      const b = bounds();
+      V.onTap(tap.x - b.left, tap.y - b.top);
+    }
+    up(e);
+  });
   svgEl.addEventListener("pointercancel", up);
   svgEl.addEventListener("wheel", e => {
     e.preventDefault();
@@ -369,8 +451,97 @@ function makeViewer(svgEl, gEl, onApply) {
   return V;
 }
 
+// ---- 量距離：點兩點顯示公分；點可以拖曳微調。平面圖會自動貼齊牆線、牆角 ----
+let measOn = false, meas = [], unitCm = 0, snapPts = null, snapSegs = null;   // unitCm：圖上 1 單位是幾公分，0 = 這張不能量
+const SNAP = 10, GRAB = 26;                            // 貼齊、抓點的範圍（螢幕 px）
+function snapLoad() {                                  // 牆線的端點和線段，第一次量才整理
+  snapPts = []; snapSegs = [];
+  for (const sub of (plan?.lines || "").split("M")) {
+    const n = sub.trim().split(/[\sLZ,]+/).map(Number);
+    for (let i = 0; i + 1 < n.length; i += 2) {
+      snapPts.push([n[i], n[i + 1]]);
+      if (i) snapSegs.push([n[i - 2], n[i - 1], n[i], n[i + 1]]);
+    }
+  }
+}
+function snapTo(x, y) {
+  const lim = SNAP / PV.cur.k;
+  let best = null, bd = lim * 0.6;                     // 牆角要更靠近才吸，不然貼牆線
+  for (const p of snapPts) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = p; } }
+  if (best) return [...best, true];
+  bd = lim;
+  for (const [a, b, c, d] of snapSegs) {
+    const vx = c - a, vy = d - b, q = vx * vx + vy * vy;
+    if (!q) continue;
+    const t = Math.min(1, Math.max(0, ((x - a) * vx + (y - b) * vy) / q)), px = a + t * vx, py = b + t * vy;
+    const e = Math.hypot(px - x, py - y);
+    if (e < bd) { bd = e; best = [px, py]; }
+  }
+  return best ? [...best, true] : [x, y, false];
+}
+const cmTxt = v => v < 100 ? (Math.round(v * 10) / 10).toFixed(v < 10 ? 1 : 0) : Math.round(v).toString();
+function measDraw() {
+  const g = $("meas"), { k, x, y } = PV.cur;
+  g.textContent = "";
+  if (!measOn) return;
+  const s = meas.map(p => [p[0] * k + x, p[1] * k + y]);
+  if (s.length === 2) {
+    const [[ax, ay], [bx, by]] = s, len = Math.hypot(bx - ax, by - ay);
+    for (const c of ["mh", "ml"]) el("line", { x1: ax, y1: ay, x2: bx, y2: by, class: c }, g);
+    let a = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
+    if (a > 90 || a <= -90) a += 180;                  // 字不要倒過來
+    const t = el("text", { x: (ax + bx) / 2, y: (ay + by) / 2 - 10, transform: len > 60 ? `rotate(${a} ${(ax + bx) / 2} ${(ay + by) / 2})` : "" }, g);
+    t.textContent = `${cmTxt(measLen()[0])} cm`;
+  }
+  s.forEach(([px, py], i) => {
+    el("circle", { cx: px, cy: py, r: 11, class: "mr" }, g);
+    el("path", { d: `M${px - 11} ${py}H${px + 11}M${px} ${py - 11}V${py + 11}`, class: meas[i][2] ? "mx on" : "mx" }, g);
+  });
+}
+function measLen() {
+  const [a, b] = meas, dx = Math.abs(a[0] - b[0]) * unitCm, dy = Math.abs(a[1] - b[1]) * unitCm;
+  return [Math.hypot(dx, dy), dx, dy];
+}
+function measInfo() {
+  $("measBar").hidden = !measOn;
+  $("measBtn").setAttribute("aria-pressed", measOn);
+  $("measClr").hidden = !meas.length;
+  if (!measOn) return;
+  if (meas.length < 2) { $("measTxt").textContent = meas.length ? "再點第二點" : "點第一點"; return; }
+  const [d, dx, dy] = measLen();
+  $("measTxt").textContent = `${cmTxt(d)} cm` + (d >= 100 ? `（${(d / 100).toFixed(2)} m）` : "") +
+    (Math.min(dx, dy) >= 0.5 ? `　橫 ${cmTxt(dx)}・直 ${cmTxt(dy)}` : "");
+}
+function setMeas(on) {
+  measOn = on && unitCm > 0; meas = [];
+  if (measOn && !snapPts) snapLoad();
+  PV.onTap = measOn ? (sx, sy) => {
+    if (meas.length === 2) meas = [];                  // 量完再點就是量下一段
+    meas.push(snapTo((sx - PV.cur.x) / PV.cur.k, (sy - PV.cur.y) / PV.cur.k));
+    measInfo(); measDraw();
+  } : null;
+  PV.onGrab = measOn ? (sx, sy) => {
+    const at = meas.map(p => Math.hypot(p[0] * PV.cur.k + PV.cur.x - sx, p[1] * PV.cur.k + PV.cur.y - sy));
+    const i = at.indexOf(Math.min(...at));
+    if (i < 0 || at[i] > GRAB) return null;
+    const p0 = meas[i];
+    return (dx, dy) => { meas[i] = snapTo(p0[0] + dx / PV.cur.k, p0[1] + dy / PV.cur.k); measInfo(); measDraw(); };
+  } : null;
+  measInfo(); measDraw();
+}
+function setUnit(cm) {                                 // 換圖：重設比例，量到一半的清掉
+  unitCm = cm; snapPts = snapSegs = null;
+  $("measBtn").hidden = !cm;
+  setMeas(measOn);
+}
+$("measBtn").onclick = () => setMeas(!measOn);
+$("measClr").onclick = () => { meas = []; measInfo(); measDraw(); };
+$("measEnd").onclick = () => setMeas(false);
+
 // 平面圖：字的大小跟著縮放
 function planApply(k) {
+  measDraw();
+  if (archId) archTitle(k);
   // 太小看不清楚的字先藏起來，放大後再出現
   // 字的大小跟著房間：縮小時至少維持 13px 好讀，但不超出房間；房間太小放不下就先藏起來
   for (const L of labels) {
@@ -412,7 +583,8 @@ const SV = makeViewer($("sheet"), sheetView);
 active = PV;
 $("zin").onclick = () => PV.zoomC(1.6);
 $("zout").onclick = () => PV.zoomC(1 / 1.6);
-$("zfit").onclick = () => PV.fit();
+PV.fitAll = () => { PV.rect = null; PV.fit(); };
+$("zfit").onclick = PV.fitAll;
 $("szin").onclick = () => SV.zoomC(1.6);
 $("szout").onclick = () => SV.zoomC(1 / 1.6);
 $("szfit").onclick = () => SV.fit();
@@ -421,7 +593,8 @@ addEventListener("keydown", e => {
   if (!$("home").hidden) return;
   if (e.key === "+" || e.key === "=") active.zoomC(1.4);
   else if (e.key === "-") active.zoomC(1 / 1.4);
-  else if (e.key === "0") active.fit();
+  else if (e.key === "0") (active.fitAll || active.fit)();
+  else if (e.key === "Escape") { if (!$("toc").hidden && archId) $("toc").hidden = true; else if (measOn) setMeas(false); }
 });
 
 // ---- 系統說明與視窗分割 ----

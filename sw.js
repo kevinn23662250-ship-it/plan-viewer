@@ -1,5 +1,5 @@
-// 版本 1.8：內容變了瀏覽器才會換新
-const CACHE = "tf-1.8";
+// 版本 1.10：內容變了瀏覽器才會換新
+const CACHE = "tf-1.10";
 const SHELL = ["./", "index.html", "app.js", "native.js", "data/plans.js", "data/sheets.js", "data/arch.js", "manifest.webmanifest", "icon-192.png", "apple-touch-icon.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -9,12 +9,16 @@ self.addEventListener("activate", e => {
     .then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", e => {
-  if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
+  const u = new URL(e.request.url);
+  if (e.request.method !== "GET" || u.origin !== location.origin) return;
+  // 登入相關的一律走網路，不能拿存檔：Cloudflare 登入回呼、登入檢查、重新登入
+  if (u.pathname.startsWith("/cdn-cgi/") || u.pathname.endsWith("/session.json") || u.searchParams.has("login")) return;
   e.respondWith(caches.open(CACHE).then(async c => {
     const hit = await c.match(e.request, { ignoreSearch: true });
     if (hit) return hit;
     const r = await fetch(e.request);
-    if (r.ok) c.put(e.request, r.clone());
+    if (e.request.mode !== "navigate" && (r.redirected || r.type !== "basic")) return Response.error();   // 被轉去登入頁
+    if (r.ok && r.type === "basic" && !r.redirected) c.put(e.request, r.clone());
     return r;
   }));
 });
