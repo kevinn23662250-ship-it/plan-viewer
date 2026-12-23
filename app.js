@@ -158,6 +158,7 @@ function fillSel(sel, ph, opts) {                     // 下拉選單：灰色�
 let archTexts = [], archId = null;                   // 建築圖：目前那張的文字（縮小時藏小字）
 function showHint(t, sub) {                            // 清掉圖，中間顯示提示
   plan = null; labels = []; mepTexts = []; archTexts = []; PV.on = false;
+  beamDraw();
   setUnit(0);
   $("toc").hidden = true;
   view.textContent = "";
@@ -269,6 +270,7 @@ function loadArch(id, page = -1) {
   const show = d => {
     if (archId !== id || kind === "plan") return;
     plan = null; labels = []; mepTexts = [];
+    beamDraw();
     view.textContent = "";
     $("app").classList.remove("noplan");
     $("app").classList.add("archon");
@@ -316,7 +318,7 @@ function drawVec(d, parent, cls) {
     const lines = str.split("\n");
     if (lines.length === 1) t.textContent = str;
     else lines.forEach((ln, i) => { const ts = el("tspan", { x, dy: i ? h * 1.6 : 0 }, t); ts.textContent = ln; });
-    out.push({ e: t, h });
+    out.push({ e: t, h, at: [x, y, r || 0, lines, ha, va] });      // at：給梁號算字佔的範圍用
   }
   return out;
 }
@@ -373,10 +375,14 @@ function load(idx) {
     e.textContent = t;
     if (rot) e.setAttribute("transform", `rotate(-90 ${x} ${y})`);   // 直的梁：編號順著梁寫
   }
+  beamG = el("g", { id: "beams" }, view);             // 梁柱和編號都在管線下面，才不會蓋住管徑、設備圖示
+  beamT = el("g", { id: "beamt" }, view);
   mepG = el("g", { id: "mep" }, view);
+  beamC = el("g", { id: "beamc" }, view);             // 柱號疊在管線上面：柱子窄，躲不開穿過去的線
   $("title").textContent = `${plan.site} ${plan.title}`;
   setSys(sys, true);
   paintColors();
+  beamDraw();                                         // 先換好左下開關的字，圖才知道要讓多少
   PV.fit();
   spotFit();
 }
@@ -386,9 +392,9 @@ let active = null;                                    // 鍵盤 +/- 作用在最
 function makeViewer(svgEl, gEl, onApply) {
   const V = { cur: { k: 1, x: 0, y: 0 }, auto: true, prev: null, w: 1, h: 1, on: false };
   const bounds = () => svgEl.getBoundingClientRect();
-  V.fitK = (w = V.w, h = V.h) => {
+  V.fitK = (w = V.w, h = V.h, left = 0, foot = 0) => {
     const r = bounds(), pad = Math.min(r.width, r.height) * 0.04 + 8;
-    return Math.min((r.width - 2 * pad) / w, (r.height - 2 * pad) / h);
+    return Math.min((r.width - left - 2 * pad) / w, (r.height - foot - 2 * pad) / h);
   };
   V.apply = () => {
     if (!V.on) return;
@@ -400,8 +406,16 @@ function makeViewer(svgEl, gEl, onApply) {
     const r = bounds();
     if (!V.on || !r.width || !r.height) return;      // 畫面藏起來時先不算，出現時再置中
     const [bx, by, bw, bh] = V.rect || [0, 0, V.w, V.h];
-    const k = V.fitK(bw, bh);
-    V.cur = { k, x: (r.width - bw * k) / 2 - bx * k, y: (r.height - bh * k) / 2 - by * k };
+    const put = (left, foot) => {                     // 圖的左邊、下面要空多少
+      const k = V.fitK(bw, bh, left, foot);
+      V.cur = { k, x: (r.width + left - bw * k) / 2 - bx * k, y: (r.height - foot - bh * k) / 2 - by * k };
+    };
+    put(0, 0);
+    const c = V.corner?.(), k = V.cur.k;
+    if (c && (r.width - bw * k) / 2 < c[0] && (r.height + bh * k) / 2 > r.height - c[1]) {      // 左下角的開關會蓋到圖：往上或往右讓，縮太小就不讓
+      const [up, right] = [V.fitK(bw, bh, 0, c[1]), V.fitK(bw, bh, c[0])];
+      if (Math.max(up, right) > k * 0.6) put(...(up >= right ? [0, c[1]] : [c[0], 0]));
+    }
     V.prev = r; V.apply();
   };
   V.zoomAt = (f, sx, sy) => {
@@ -548,6 +562,7 @@ function setMeas(on) {
     return (dx, dy) => { meas[i] = snapTo(p0[0] + dx / PV.cur.k, p0[1] + dy / PV.cur.k); measInfo(); measDraw(); };
   } : null;
   measInfo(); measDraw();
+  if (!measOn && PV.auto && !$("beamBar").hidden) PV.fit();     // 手機量距離時收起來的梁柱開關回來了：圖再讓位
 }
 function setUnit(cm) {                                 // 換圖：重設比例，量到一半的清掉
   unitCm = cm; snapPts = snapSegs = null;
@@ -622,6 +637,7 @@ function planApply(k) {
       }
     }
   }
+  beamFit(k);                                         // 房間的字放好了才放梁號：梁號要讓開面積
   for (const T of archTexts) T.e.style.display = T.h * TXT * k < 2.5 ? "none" : "";
   const nf = plan?.tags ? Math.max(18, 10 / k) : 18;     // 梁號、柱號等編號：縮小看也維持 10px，不藏
   view.querySelectorAll(".note").forEach(e => {
@@ -700,12 +716,14 @@ function modeLabel() {                                // 按鈕上寫目前的�
 function setMode(m) {
   mode = MODES.some(x => x[0] === m) ? m : "both"; store.set("mode", mode);
   modeLabel();
+  beamLabel();
   PV.apply();
 }
 function setWire(hide) {
   noWire = hide; store.set("wire", hide ? "0" : "1");
   view.classList.toggle("nowire", hide);
   modeLabel();
+  PV.apply();                                         // 線的字藏起來了，梁號可以重新放
   sysMsg(hide && sys === "none" ? "先從上方選一個系統，再看迴路隱藏的效果" : null);
 }
 function openModeMenu() {
@@ -768,6 +786,7 @@ function setSys(s, quiet) {
   sys = SYS[s] ? s : "none"; store.set("sys", sys);
   $("sysSel").value = sys;
   drawMep();
+  if (!quiet) beamDraw();
   qList();
   if (!quiet) spotFit();
   sysMsg(null, quiet);
@@ -990,6 +1009,154 @@ function spotFit() {                                   // 有圈在畫面外（�
   PV.rect = rect;
   PV.fit();
 }
+// ---- 梁柱套圖：「梁柱」按鈕連按：有字 → 沒字 → 關掉；頭上的梁（上一層樓板）、腳下的梁（這一層樓板）分開開關 ----
+// 資料由 tools/beam_overlay.py 從結構平面圖（S1）做出來，編號、尺寸跟梁配筋圖逐根核對過
+const BEAM = window.BEAM_INFO || {};                   // {工地: {side: {系統: {"*" 或樓層: 先開哪一邊}}}}
+let beamOn = { 1: 1, 2: 2 }[store.get("beam", "")] || 0;                     // 0 關、1 有字、2 沒字
+let beamWant = null;                                   // 自己切過的 {over, under}；null＝照系統決定
+let beamG = null, beamT = null, beamC = null, beamTx = [], beamInk = null, beamKey = "";
+const beamText = () => beamOn === 1 && mode !== "none";                      // 左下選「全部隱藏」時也沒有字
+const beamPen = document.createElement("canvas").getContext("2d"), beamPenW = new Map();
+const beamEm = (t, bold) => {                          // 一串字的寬是字級的幾倍：實際量（每支手機的字型不一樣）
+  const key = bold + t;
+  if (!beamPenW.has(key)) { beamPen.font = `${bold} 100px ${getComputedStyle(svg).fontFamily}`; beamPenW.set(key, beamPen.measureText(t).width / 100); }
+  return beamPenW.get(key);
+};
+const pipeBox = ({ e, h, at: [x, y, r, lines, ha, va] }) => {      // 管線的一段字佔的範圍 [左, 上, 右, 下]
+  const f = h * TXT, W = Math.max(...lines.map(t => beamEm(t, 600))) * f, H = f + (lines.length - 1) * h * 1.6, c = Math.cos(r * Math.PI / 180), s = Math.sin(r * Math.PI / 180);
+  const x0 = ha === "e" ? -W : ha === "m" ? -W / 2 : 0, y0 = va === "t" ? 0 : va === "m" ? -f / 2 : -f * 0.85;
+  const P = [[x0, y0], [x0 + W, y0], [x0 + W, y0 + H], [x0, y0 + H]].map(([u, v]) => [x + u * c - v * s, y + u * s + v * c]);
+  return Object.assign([0, 1].map(j => Math.min(...P.map(q => q[j]))).concat([0, 1].map(j => Math.max(...P.map(q => q[j])))), { h, wire: !!e.closest(".mepw") });
+};
+const beamBox = (x, y, a, w, h) => {                   // 字佔的範圍，差不多一個字一格 [左, 上, 右, 下]；a 角度、w 整串寬、h 字高
+  const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180), u = Math.abs(c), v = Math.abs(s), n = Math.max(1, Math.round(w / h * 1.3));
+  const X = (w / n * u + h * v) / 2, Y = (w / n * v + h * u) / 2;
+  return Array.from({ length: n }, (_, i) => { const d = ((i + 0.5) / n - 0.5) * w; return [x + d * c - X, y + d * s - Y, x + d * c + X, y + d * s + Y]; });
+};
+const beamHit = (S, L) => Math.max(...S.map(a => L.reduce((n, b) => n + Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1])), 0) / (a[2] - a[0]) / (a[3] - a[1])));   // 被蓋最多的那個字，蓋掉幾成
+const beamNear = (L, r) => L.filter(b => b[0] < r[2] && b[2] > r[0] && b[1] < r[3] && b[3] > r[1]);
+function inkMap() {                                    // 管線、圖示畫在哪裡：一格 4 公分，存累加值，查一塊被畫滿幾成只要 4 個數字
+  const W = Math.ceil(plan.w / 4), H = Math.ceil(plan.h / 4), N = W + 1, I = new Float64Array(N * (H + 1)), c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.scale(0.25, 0.25); g.lineWidth = 5;
+  for (const e of mepG.querySelectorAll(noWire ? ":scope>path" : "path")) { const p = new Path2D(e.getAttribute("d")); e.classList.contains("mepf") ? g.fill(p) : g.stroke(p); }
+  const A = g.getImageData(0, 0, W, H).data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) I[(y + 1) * N + x + 1] = A[(y * W + x) * 4 + 3] / 255 + I[y * N + x + 1] + I[(y + 1) * N + x] - I[y * N + x];
+  const at = (x, y) => I[Math.min(H, Math.max(0, Math.round(y / 4))) * N + Math.min(W, Math.max(0, Math.round(x / 4)))];
+  return { wire: noWire, of: ([x0, y0, x1, y1]) => (at(x1, y1) - at(x0, y1) - at(x1, y0) + at(x0, y0)) * 16 / (x1 - x0) / (y1 - y0) };
+}
+const roomText = () => labels.filter(L => L.g.style.display !== "none").flatMap(L => [L.t1, ...(L.t2 && L.t2.style.display !== "none" ? L.t2.children : [])].flatMap(t => {
+  const s = t.textContent, b = t === L.t1 ? 700 : 400, f = +(t.getAttribute("font-size") || t.parentNode.getAttribute("font-size")), y = +t.getAttribute("y"), x = L.x - beamEm(s, b) * f / 2;
+  const box = (i, n) => [x + beamEm(s.slice(0, i), b) * f, y - f * 0.4, x + beamEm(s.slice(0, i + n), b) * f, y + f * 0.4];
+  return t === L.t1 ? [box(0, s.length)] : [...s].flatMap((c, i) => /\d/.test(c) ? [Object.assign(box(i, 1), { num: true })] : []);      // 房間名稱一塊；面積一個數字一塊（num）
+}));
+const beamPath = p => `M${p.map(q => q.join(" ")).join("L")}Z`;
+function beamSides() {                                 // 現在畫哪一邊：沒自己切過就照系統（排水先看腳下…）；那一邊沒有梁就換另一邊
+  const b = plan.beam, d = BEAM[plan.site]?.side?.[sys] || {}, first = d[plan.floor] || d["*"] || "over";
+  const w = beamWant || { over: first === "over", under: first === "under" };
+  const r = { over: w.over && !!b.over.length, under: w.under && !!b.under.length };
+  if ((w.over || w.under) && !r.over && !r.under) r[b.over.length ? "over" : "under"] = true;
+  return r;
+}
+function beamDraw() {                                  // 換樓層、換系統、按開關都重畫
+  const can = kind === "plan" && !!plan?.beam, on = can && beamOn > 0, turned = $("beamBar").hidden === on;
+  $("beamBtn").hidden = !can;
+  $("beamBtn").setAttribute("aria-pressed", on);
+  $("beamBar").hidden = !on;
+  view.classList.toggle("beamon", on);
+  beamLabel();
+  beamTx = []; beamInk = null; beamKey = "";
+  if (!can || !beamG) return;
+  beamG.textContent = beamT.textContent = beamC.textContent = "";
+  const b = plan.beam, s = on ? beamSides() : {}, both = s.over && s.under, codes = new Set();
+  const up = plans[site.items[site.items.indexOf(curIdx) + 1]]?.floor;       // 上一層的樓層代號
+  const pipe = on ? mepTexts.map(pipeBox) : [];
+  const text = (cls, a, p, len, room, at, spots, ...ways) => {      // at(t)：字在梁上的位置（0～1）；spots：可以放的位置，前面的優先；room：字最寬多少；p：梁、柱的外框
+    const box = [0, 1].map(j => Math.min(...p.map(v => v[j])) - 40).concat([0, 1].map(j => Math.max(...p.map(v => v[j])) + 40));
+    beamTx.push({ e: el("text", { class: cls }, cls === "col" || cls === "stop" ? beamC : beamT), a, len, room, at, spots, ways, box, near: beamNear(pipe, box) });      // near：附近的管線字
+  };
+  if (on) for (const [cls, L] of [["stop", s.under && b.stop || []], ["col", b.cols]]) for (const q of L) {      // stop：只到這層樓板的柱，在腳下
+    codes.add(q.c);
+    el("path", { d: beamPath(q.p), class: `bc ${cls}` }, beamG);
+    const [x0, x1, y0, y1] = [0, 1].flatMap(j => [Math.min(...q.p.map(v => v[j])), Math.max(...q.p.map(v => v[j]))]), wide = x1 - x0 > y1 - y0;
+    text(cls, 0, q.p, Math.max(x1 - x0, y1 - y0), x1 - x0, t => wide ? [x0 + (x1 - x0) * t, (y0 + y1) / 2] : [(x0 + x1) / 2, y0 + (y1 - y0) * t], [0.5, 0.3, 0.7, 0.15, 0.85], q.c);
+    beamTx.at(-1).tall = !wide;
+  }
+  if (on) for (const side of ["under", "over"]) {
+    const chip = $(side === "over" ? "beamOver" : "beamUnder"), L = b[side];
+    chip.setAttribute("aria-pressed", !!s[side]);
+    chip.disabled = !L.length;
+    chip.querySelector("small").textContent = !L.length ? "這層沒有" : L[0].c[0] === "F" ? "地梁" :
+      `${[...new Set(L.map(q => q.lv || (side === "over" ? up : plan.floor)))].join("、")} 樓板`;
+    if (s[side]) for (const q of L) {
+      codes.add(q.c);
+      el("path", { d: beamPath(q.p), class: `bm ${side}` }, beamG);
+      const [p, r, v, w] = q.p, len = Math.hypot(r[0] - p[0], r[1] - p[1]);
+      let a = Math.atan2(r[1] - p[1], r[0] - p[0]) * 180 / Math.PI;
+      if (a > 89) a -= 180; else if (a <= -91) a += 180;                                       // 字不要倒過來，直的由下往上讀
+      text(side, a, q.p, len, both ? len * 0.44 : len,                                         // 兩邊一起看：頭上、腳下各用半根梁
+        t => [0, 1].map(j => (p[j] + w[j] + (r[j] + v[j] - p[j] - w[j]) * t) / 2),
+        !both ? [0.5, 0.38, 0.62, 0.25, 0.75, 0.31, 0.69, 0.15, 0.85, 0.08, 0.92] : [0.27, 0.2, 0.38, 0.12, 0.73, 0.8, 0.62, 0.88, 0.5, 0.06, 0.94].map(t => side === "over" ? t : 1 - t),
+        `${q.c} ${q.s.join("×")}${q.tag ? ` ${q.tag}` : ""}`, q.c);
+    }
+  }
+  const col = T => T.e.classList.contains("col") || T.e.classList.contains("stop");
+  beamTx.sort((m, n) => col(n) - col(m) || m.len - n.len);                                     // 柱號先放，再來短的梁：長的梁比較有地方讓
+  beamG.append(...beamG.querySelectorAll(".bc"));      // 柱畫在梁上面
+  if (on && beamOn === 2) for (const q of [...b.over, ...b.under, ...b.cols]) codes.add(q.c);   // 沒字：關掉的那一邊，底圖的編號也不要跑出來
+  view.querySelectorAll(".note").forEach(e => e.style.visibility = codes.has(e.textContent.split(" ").at(-1)) ? "hidden" : "");   // 底圖本來就有的梁號、柱號先讓開
+  if (turned && PV.auto) PV.fit(); else PV.apply();     // 開關出現、消失：圖跟著讓位
+}
+function beamLabel() {                                 // 「梁柱」下面的小字：現在是有字還是沒字
+  $("beamBtn").querySelector("small").textContent = $("beamBar").hidden ? "" : beamText() ? "有字" : "沒字";
+}
+PV.corner = () => {                                    // 左下角「頭上／腳下」開關佔的寬、高
+  if ($("beamBar").hidden) return null;
+  const s = svg.getBoundingClientRect(), b = $("beamBar").getBoundingClientRect();
+  return [b.right - s.left, s.bottom - b.top];
+};
+function beamFit(k) {                                  // 梁號、柱號的大小和位置跟著縮放：不壓到管線的字、別的梁號，盡量躲開圖示和房間面積。整串放不下就只寫編號（尺寸少一筆會看錯），再不行就藏；最大 20px
+  const on = beamText(), put = [], key = [k, PV.auto, noWire, mode].join();      // put：已經放好的字
+  if (!beamTx.length || key === beamKey) return;       // 只是拖著圖走：不用重放
+  beamKey = key;
+  if (on && beamInk?.wire !== noWire) beamInk = inkMap();
+  const room = on ? roomText() : [], thin = Math.min(1, 0.35 / k);               // thin：放大後線條相對變細，比較不擋字
+  for (const T of beamTx) {
+    const near = on ? T.near.filter(n => n.h * TXT * k >= 4 && !(n.wire && noWire)) : [], by = on ? beamNear(put, T.box) : [], area = beamNear(room, T.box), num = area.filter(b => b.num), name = area.filter(b => !b.num);
+    const was = T.t; T.t = "";
+    if (on) for (const [t, z] of [...k < 0.15 ? [] : T.ways.slice(0, -1).map(t => [t, 1]), [T.ways.at(-1), 1], [T.ways.at(-1), 0.8]]) {      // z：編號放不下，再試小一號的字
+      const last = t === T.ways.at(-1), n = beamEm(t, 700), f = Math.min(T.room * k * 0.92 / n, z * Math.min(20, Math.max(12, 26 * k)));
+      if (f < (z < 1 ? 9 : last ? 7 : 9.5)) continue;
+      const w = (n * f + 2) / k, h = (f * 0.75 + 2) / k, lim = Math.min(0.5, (T.tall ? h * 1.1 : w) / 2 / T.len), max = last ? 0.25 : 0.08;      // lim：字不要超出梁的兩頭；max：一個字最多被蓋幾成
+      const code = beamEm(T.ways.at(-1), 700) / n;     // 編號佔整串的幾成：編號被蓋到比尺寸被蓋到嚴重（FWG 會看成 WG）
+      const go = q => {
+        const [x, y] = T.at(q), S = beamBox(x, y, T.a, w, h), n = beamHit(S, near) + 2 * beamHit(S, by), ar = num.length ? beamHit(num, S) : 0;
+        const I = S.map(b => beamInk.of(b) * thin), ink = Math.max(...I), ic = Math.max(...I.slice(0, Math.ceil(S.length * code)));
+        return { q, x, y, S, n, bad: ink > 0.4 || ic > 0.33 || ar > 0.3, c: 4 * n + Math.max(0, ink - 0.2) + 2 * Math.max(0, ic - 0.2) + ar / 2 + beamHit(S, name) / 3 };
+      };
+      let m = !PV.auto && was === t && T.q >= lim && T.q <= 1 - lim ? go(T.q) : null;            // 自己縮放時字不要跳來跳去：還讀得到就留在原位
+      if (!m || m.n > max || m.bad) for (const q of T.spots) { const c = go(Math.min(1 - lim, Math.max(lim, q))); if (!m || c.c < m.c - 0.05) m = c; if (m.c <= 0.03) break; }
+      if (m.n > max || !last && m.bad) continue;                                                 // 有字被圖示蓋掉一大半、或會蓋到面積的數字：只寫編號比較好找空位
+      T.t = t; T.q = m.q; put.push(...m.S);
+      if (T.e.textContent !== t) T.e.textContent = t;
+      T.e.setAttribute("transform", `translate(${m.x} ${m.y}) rotate(${T.a})`);
+      T.e.setAttribute("font-size", f / k); T.e.setAttribute("stroke-width", f * 0.24 / k);
+      break;
+    }
+    T.e.style.display = T.t ? "" : "none";
+  }
+}
+$("beamBtn").onclick = () => {
+  beamOn = !beamOn ? 1 : beamText() ? 2 : 0;
+  store.set("beam", String(beamOn));
+  beamDraw();
+};
+for (const side of ["over", "under"]) $(side === "over" ? "beamOver" : "beamUnder").onclick = () => {
+  const s = beamSides();
+  beamWant = { ...s, [side]: !s[side] };
+  beamDraw();
+};
 $("cvd").onclick = () => { cvd = !cvd; store.set("cvd", cvd ? "1" : "0"); paintColors(); };
 function setLeg(open) {
   $("legend").classList.toggle("closed", !open);

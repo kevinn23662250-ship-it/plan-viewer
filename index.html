@@ -113,7 +113,7 @@ svg.pane.drag{cursor:grabbing}
 #modeMenu hr{border:0;border-top:1px solid #d9dfe7;margin:6px 0}
 .lines{fill:none;stroke:#333;stroke-width:.9px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
 /* 機電疊圖：底圖變淡，線路用系統色 */
-#view.mepon path[data-c]{opacity:.42}#view.mepon .lab{opacity:.5}#view.mepon .lines{stroke:#8a8a8a}#view.mepon path[fill="#191919"]{opacity:.55}
+#view:is(.mepon,.beamon) path[data-c]{opacity:.42}#view:is(.mepon,.beamon) .lab{opacity:.5}#view:is(.mepon,.beamon) .lines{stroke:#8a8a8a}#view:is(.mepon,.beamon) path[fill="#191919"]{opacity:.55}
 .mepl{fill:none;stroke-width:1.4px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
 #view.nowire .mepw{display:none}
 .mept text{paint-order:stroke;stroke:#fff;stroke-width:.25px;stroke-linejoin:round;font-weight:600}
@@ -162,9 +162,35 @@ svg.pane.drag{cursor:grabbing}
 #meas .mx{stroke:#d4006a;stroke-width:1.2px;fill:none}
 #meas .mx.on{stroke-width:2.6px}
 #meas text{font-size:18px;font-weight:700;fill:#d4006a;text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:5px;stroke-linejoin:round}
-#measBar{position:absolute;left:max(10px,env(safe-area-inset-left));bottom:52px;max-width:calc(100% - 76px);display:flex;flex-wrap:wrap;
+#bars{position:absolute;left:max(10px,env(safe-area-inset-left));bottom:52px;max-width:calc(100% - 76px);display:flex;flex-direction:column;align-items:flex-start;gap:6px;pointer-events:none}
+#bars>*{pointer-events:auto}
+#measBar{position:relative;max-width:100%;display:flex;flex-wrap:wrap;
   align-items:center;gap:6px 8px;background:rgba(28,36,48,.94);color:#fff;border-radius:10px;padding:6px 6px 6px 12px;font-size:16px}
 #measBar .btn{min-height:38px;padding:0 10px;font-size:14px}
+/* 梁柱套圖：頭上的梁藍色虛線、腳下的梁橘色實線 */
+.zoom #beamBtn{font-size:14px;line-height:1.15}
+.zoom #beamBtn[aria-pressed=true]{background:var(--accent)}
+#beamBtn small{display:block;font-size:12px;font-weight:400}
+.bm{stroke-width:1.2px;stroke-opacity:.6;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.bm.over{fill:#2563eb2b;stroke:#1d4ed8;stroke-dasharray:8 5}
+.bm.under{fill:#f59e0b55;stroke:#c2570c}
+.bc{fill:#1e293b;stroke:#fff;stroke-width:1px;vector-effect:non-scaling-stroke}
+.bc.stop{fill:#1e293b22;stroke:#1e293b;stroke-width:1.8px;stroke-dasharray:5 3}
+:is(#beamt,#beamc) text{text-anchor:middle;dominant-baseline:central;font-weight:700;paint-order:stroke;stroke:#fff;stroke-linejoin:round;fill:#111;pointer-events:none}
+#beamt .over{fill:#1e3a8a}#beamt .under{fill:#7c2d12}#beamc .col{fill:#fff;stroke:none}#beamc .stop{stroke-opacity:.6}
+#beamBar{display:flex;flex-wrap:wrap;gap:6px}
+#beamBar .btn{display:grid;grid-template-columns:20px auto;column-gap:8px;align-items:center;text-align:left;white-space:nowrap;min-height:46px;padding:3px 10px 3px 8px;
+  font-size:14px;line-height:1.2;font-weight:700;color:#5b6676;background:rgba(238,241,245,.95);border:2px solid #b9c2ce}
+#beamBar small{display:block;font-size:12px;font-weight:400;color:#5b6676}
+#beamBar i{width:20px;height:16px;border:2px solid #8b97a8;border-radius:3px}
+#beamBar .btn[aria-pressed=true]{color:var(--ink);background:rgba(255,255,255,.97);border-color:#1d4ed8}
+#beamBar .btn[aria-pressed=true] i{background:#2563eb33;border:2px dashed #1d4ed8}
+#beamBar #beamUnder[aria-pressed=true]{border-color:#c2570c}
+#beamBar #beamUnder[aria-pressed=true] i{background:#f59e0b88;border:2px solid #c2570c}
+#beamBar .btn:disabled{opacity:.6;cursor:default}
+#view.beamon .mept text{stroke-width:4px}                /* 梁號、柱子在管線下面：管線的字白邊加粗才看得清楚 */
+#stage:has(#beamBar:not([hidden])) #legend:not(.closed){z-index:1}   /* 圖例打開時蓋住左下的開關；按鈕、量距離照舊在最上面 */
+#stage:has(#beamBar:not([hidden])) :is(#zoom,#measBar){z-index:2}
 /* 設備數量：全棟總表（#qtyTab）、長條圖（#qtyBar）、圖上清單（#qlist）、圈出位置（#spots） */
 .zoom #qtyBtn{font-size:14px}
 .zoom #qtyBtn[aria-pressed=true]{background:var(--accent)}
@@ -242,6 +268,18 @@ svg.pane.drag{cursor:grabbing}
   #qtyTab :is(th,td){min-width:40px}#qtyTab tr>:nth-child(2){min-width:52px}#qtyTab .qn{font-size:15px}
 }
 @media (max-height:430px){#zoom{display:grid;grid-template-columns:auto auto}}
+@media (min-width:601px) and (max-height:475px){#zoom:has(#beamBtn:not([hidden])){display:grid;grid-template-columns:auto auto}#stage:has(#beamBtn:not([hidden])) #bars{max-width:calc(100% - 116px)}}
+@media (max-height:700px),(min-width:601px) and (max-height:840px){#panes.split-tb #zoom:has(#beamBtn:not([hidden])){display:grid;grid-template-columns:auto auto}}
+@media (max-width:600px) and (max-height:700px){#panes.split-tb:has(#beamBtn:not([hidden])) #bars{max-width:calc(100% - 116px)}#panes.split-tb:has(#beamBtn:not([hidden])) #legend.wide{max-width:calc(100vw - 110px)}}
+@media (max-width:600px){#bars:has(#measBar:not([hidden])) #beamBar{display:none}#panes.split-tb #beamBar{flex-direction:column}}
+@media (max-height:430px){                               /* 橫拿的手機：開關疊成兩排，才不會蓋到圖；上下分割時只剩一小條，改排一排 */
+  #beamBar{flex-direction:column}
+  #panes.split-tb #beamBar{flex-direction:row}
+  #panes.split-tb #bars:has(#beamBar:not([hidden])){bottom:8px}
+  #bars:has(#measBar:not([hidden])) #beamBar{display:none}
+  #panes.split-tb #stage:has(#beamBar:not([hidden])) #scale{display:none}
+}
+@media (max-height:475px){#panes.split-tb #zoom:has(#beamBtn:not([hidden])){grid-template-columns:repeat(3,auto)}#panes.split-tb #stage:has(#beamBtn:not([hidden])) #title{display:none}}   /* 只剩一小條：按鈕兩排，圖名讓開（上面有樓層） */
 @media (max-height:500px) and (max-width:899px){          /* 橫拿的手機：長條圖放右邊 */
   #qty[data-v=bar] #qtyBar{display:grid;grid-template:auto auto auto 1fr/minmax(0,5fr) minmax(0,7fr);gap:0 22px;justify-items:start}
   #qSelBox{width:100%}#qHero{flex-wrap:wrap}#qHero span{flex-basis:100%}
@@ -314,10 +352,17 @@ svg.pane.drag{cursor:grabbing}
     <div id="title"></div>
     <div id="sysNote" hidden></div>
     <div id="pickHint"><b id="hintT">請先選樓層</b><span id="hintS">從上方「樓層」選單挑一層</span></div>
-    <div id="measBar" hidden><b id="measTxt" aria-live="polite"></b><button class="btn" id="measClr">清除</button><button class="btn" id="measEnd">結束</button></div>
+    <div id="bars">
+      <div id="beamBar" hidden>
+        <button class="btn" id="beamOver" aria-pressed="false"><i></i><span>頭上的梁<small></small></span></button>
+        <button class="btn" id="beamUnder" aria-pressed="false"><i></i><span>腳下的梁<small></small></span></button>
+      </div>
+      <div id="measBar" hidden><b id="measTxt" aria-live="polite"></b><button class="btn" id="measClr">清除</button><button class="btn" id="measEnd">結束</button></div>
+    </div>
     <div id="scale"><span id="scaleTxt"></span><div id="scaleBar"></div></div>
     <div class="zoom" id="zoom">
       <button class="btn" id="qtyBtn" aria-label="這一層的設備數量" aria-pressed="false" hidden>數量</button>
+      <button class="btn" id="beamBtn" aria-pressed="false" hidden>梁柱<small></small></button>
       <button class="btn" id="measBtn" aria-label="量距離" aria-pressed="false" hidden>量<br>距離</button>
       <button class="btn" id="zin" aria-label="放大">＋</button>
       <button class="btn" id="zout" aria-label="縮小">－</button>
@@ -376,7 +421,7 @@ svg.pane.drag{cursor:grabbing}
 <div id="upd" hidden role="dialog" aria-modal="true" aria-labelledby="updTitle"><div>
   <h3 id="updTitle"></h3><p id="updText"></p><div id="updBtns"></div>
 </div></div>
-<script>window.WEB_VERSION = "1.11";</script>
+<script>window.WEB_VERSION = "1.12";</script>
 <script src="data/plans.js"></script>
 <script src="data/sheets.js"></script>
 <script src="data/arch.js"></script>
