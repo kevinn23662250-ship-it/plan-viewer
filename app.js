@@ -15,7 +15,8 @@ const store = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
-let mode = store.get("mode", "both");                 // 底圖的字：both 面積＋名稱、name 只有名稱、base 都不顯示、none 連系統的字也不顯示
+let mode = store.get("mode", "both");                 // 底圖的字：both 面積＋名稱、name 只有名稱、base 都不顯示
+if (mode === "none") mode = "base";                   // 1.12 以前選過「全部隱藏」（已拿掉）的，換成最接近的「底圖隱藏」
 let noWire = store.get("wire", "1") === "0";          // 迴路隱藏：系統只留圖示
 const named = () => mode === "both" || mode === "name";
 let cvd = store.get("cvd", "0") === "1";
@@ -644,7 +645,7 @@ function planApply(k) {
     e.style.display = !named() || nf * k < 7 ? "none" : "";
     e.setAttribute("font-size", nf); e.setAttribute("stroke-width", nf / 5);
   });
-  for (const T of mepTexts) T.e.style.display = mode === "none" || T.h * TXT * k < 4 ? "none" : "";
+  for (const T of mepTexts) T.e.style.display = T.h * TXT * k < 4 ? "none" : "";
   // 比例尺：挑一個在畫面上 60–140px 的整數長度
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
   const m = steps.find(v => v * 100 * k >= 60) ?? 50;
@@ -708,7 +709,7 @@ layout();
 
 // ---- 控制列 ----
 const MODES = [["both", "面積＋名稱"], ["name", "隱藏面積", "只看房間名稱"],
-               ["base", "底圖隱藏", "房間名稱、面積都不顯示，系統的字還在"], ["none", "全部隱藏", "系統的字也不顯示"]];
+               ["base", "底圖隱藏", "房間名稱、面積都不顯示，系統的字還在"]];
 function modeLabel() {                                // 按鈕上寫目前的顯示方式；迴路隱藏開著就多寫一行
   $("modeBtn").textContent = MODES.find(x => x[0] === mode)[1];
   if (noWire) $("modeBtn").appendChild(document.createElement("small")).textContent = "迴路隱藏";
@@ -716,7 +717,6 @@ function modeLabel() {                                // 按鈕上寫目前的�
 function setMode(m) {
   mode = MODES.some(x => x[0] === m) ? m : "both"; store.set("mode", mode);
   modeLabel();
-  beamLabel();
   PV.apply();
 }
 function setWire(hide) {
@@ -1015,7 +1015,7 @@ const BEAM = window.BEAM_INFO || {};                   // {工地: {side: {系�
 let beamOn = { 1: 1, 2: 2 }[store.get("beam", "")] || 0;                     // 0 關、1 有字、2 沒字
 let beamWant = null;                                   // 自己切過的 {over, under}；null＝照系統決定
 let beamG = null, beamT = null, beamC = null, beamTx = [], beamInk = null, beamKey = "";
-const beamText = () => beamOn === 1 && mode !== "none";                      // 左下選「全部隱藏」時也沒有字
+const beamText = () => beamOn === 1;
 const beamPen = document.createElement("canvas").getContext("2d"), beamPenW = new Map();
 const beamEm = (t, bold) => {                          // 一串字的寬是字級的幾倍：實際量（每支手機的字型不一樣）
   const key = bold + t;
