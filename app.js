@@ -362,25 +362,31 @@ function load(idx) {
   if (plan.gaps) el("path", { d: plan.gaps, class: "gaps" }, view);
   const lg = el("g", { class: "lab" }, view);
   const zh = plan.labels.some(l => l[4].includes("平方公尺"));
-  labels = plan.labels.map(([x, y, s, n, a, r, hw]) => {
+  labels = plan.labels.map(([x, y, s, n, a, r, hw, u]) => {
     const g = el("g", {}, lg);
+    const ub = u && el("rect", { class: "ub" }, g), tu = u && el("text", { x, class: "u" }, g);      // 戶號標籤：寫在客廳上面
+    if (u) tu.textContent = u;
     const t1 = el("text", { x, class: "n" }, g);
     t1.textContent = n;
     let t2 = null;
     if (a) { t2 = el("text", { x, class: "a" }, g); t2.textContent = a; }
     r = r ?? s * n.length / 1.7;
-    return { g, t1, t2, x, y, s, n, a, r, hw: hw ?? r, ways: zh && waysOf(a) };
+    return { g, t1, t2, x, y, s, n, a, r, hw: hw ?? r, u, ub, tu, ways: zh && waysOf(a) };
   });
-  for (const [x, y, t, rot] of plan.notes) {
+  for (const [x, y, t, rot, size] of plan.notes) {
     const e = el("text", { x, y, class: "note", "font-size": 18, "stroke-width": 3.5 }, lg);
     e.textContent = t;
+    if (size) e.dataset.s = size;                       // 指定大小的註記：路名大一點、水箱名稱小一點
     if (rot) e.setAttribute("transform", `rotate(-90 ${x} ${y})`);   // 直的梁：編號順著梁寫
   }
   beamG = el("g", { id: "beams" }, view);             // 梁柱和編號都在管線下面，才不會蓋住管徑、設備圖示
   beamT = el("g", { id: "beamt" }, view);
   mepG = el("g", { id: "mep" }, view);
   beamC = el("g", { id: "beamc" }, view);             // 柱號疊在管線上面：柱子窄，躲不開穿過去的線
-  $("title").textContent = `${plan.site} ${plan.title}`;
+  const [name, also] = `${plan.site} ${plan.title}`.split(/(?=（)/);      // also：「（三至七層同圖）」
+  $("title").textContent = name;
+  if (also) $("title").appendChild(document.createElement("small")).textContent = also;
+  $("title").classList.toggle("wide", plan.w > plan.h * 1.4);
   setSys(sys, true);
   paintColors();
   beamDraw();                                         // 先換好左下開關的字，圖才知道要讓多少
@@ -583,17 +589,25 @@ function waysOf(a) {
 }
 function fitLabel(L, k) {
   const W = 2 * L.hw * k * 0.85, H = 2 * L.r * k * 0.85;   // 房間在標字那裡可用的寬、高 px
-  const f0 = Math.min(W / Math.max(L.n.length, 2), Math.max(L.s * k, 13));
+  const f0 = Math.min(W / Math.max(L.n.length, 2), Math.max(L.s * k, 13)), top = L.u ? 2.45 : 1;      // top：室名那幾行的高度，有戶號的多一行
   let best = null;
   if (mode === "both") for (const way of L.ways) {
     const f2 = Math.min(f0 * 0.72, W / way.em), high = 1.4 + 1.2 * (way.rows.length - 1);
-    const q = Math.min(1, H / (f0 + high * f2));
+    const q = Math.min(1, H / (top * f0 + high * f2));
     if (f0 * q >= 8 && f2 * q >= 7 && (!best || f2 * q > best.f2 * 1.08)) best = { f: f0 * q, f2: f2 * q, high, way };
   }
-  const f = best ? best.f : Math.min(f0, H), show = named() && f >= 8;
-  L.g.style.display = show ? "" : "none";
+  const f = best ? best.f : Math.min(f0, H / top), show = named() && f >= 8;
+  const y = L.y + ((top - 1) * f - (best ? best.high * best.f2 : 0)) / 2 / k;
+  if (L.u) {                                            // 縮小到放不下室名時，還是看得到哪一戶
+    const w = em(L.u) + 0.7, fu = show ? f : named() ? Math.min(13, W / 0.85 / w, H / 0.85 / 1.25) : 0, cy = show ? y - f * 1.325 / k : L.y;
+    L.ub.style.display = L.tu.style.display = fu >= 8 ? "" : "none";
+    L.t1.style.display = show ? "" : "none";
+    if (!show && L.t2) L.t2.style.display = "none";
+    for (const [a, v] of Object.entries({ x: L.x - w * fu / 2 / k, y: cy - fu * 0.625 / k, width: w * fu / k, height: fu * 1.25 / k, rx: fu * 0.4 / k })) L.ub.setAttribute(a, v);
+    L.tu.setAttribute("font-size", fu / k); L.tu.setAttribute("y", cy);
+    L.g.style.display = fu >= 8 ? "" : "none";
+  } else L.g.style.display = show ? "" : "none";
   if (!show) return;
-  const y = L.y - (best ? best.high * best.f2 / 2 : 0) / k;
   L.t1.setAttribute("font-size", f / k);
   L.t1.setAttribute("stroke-width", f * 0.2 / k);
   L.t1.setAttribute("y", y);
@@ -642,8 +656,9 @@ function planApply(k) {
   for (const T of archTexts) T.e.style.display = T.h * TXT * k < 2.5 ? "none" : "";
   const nf = plan?.tags ? Math.max(18, 10 / k) : 18;     // 梁號、柱號等編號：縮小看也維持 10px，不藏
   view.querySelectorAll(".note").forEach(e => {
-    e.style.display = !named() || nf * k < 7 ? "none" : "";
-    e.setAttribute("font-size", nf); e.setAttribute("stroke-width", nf / 5);
+    const f = +e.dataset.s || nf;
+    e.style.display = !named() || f * k < 7 ? "none" : "";
+    e.setAttribute("font-size", f); e.setAttribute("stroke-width", f / 5);
   });
   for (const T of mepTexts) T.e.style.display = T.h * TXT * k < 4 ? "none" : "";
   // 比例尺：挑一個在畫面上 60–140px 的整數長度
