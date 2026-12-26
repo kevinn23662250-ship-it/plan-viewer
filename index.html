@@ -82,7 +82,7 @@ h1 b{color:var(--accent)}
 #stage2{background:#e9edf2}
 svg.pane{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
 svg.pane.drag{cursor:grabbing}
-#sheetHint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;
+#sheetHint,#sheetWait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;
   color:#5b6676;font-size:16px;text-align:center;padding:20px;pointer-events:none}
 #sheetHint b{font-size:20px;color:var(--ink)}
 /* 下方控制列的下拉選單 */
@@ -117,6 +117,7 @@ svg.pane.drag{cursor:grabbing}
 .mepl{fill:none;stroke-width:1.4px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
 #view.nowire .mepw{display:none}
 .mept text{paint-order:stroke;stroke:#fff;stroke-width:.25px;stroke-linejoin:round;font-weight:600}
+#view.halo .mept text{stroke-width:.16em}                 /* 字的白邊加粗：落在深色牆、柱子上也讀得到 */
 /* 整頁圖（昇位圖、接地、說明） */
 .page{fill:#fff;stroke:#c9d0da;stroke-width:1px;vector-effect:non-scaling-stroke}
 .shl{fill:none;stroke-width:.8px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
@@ -193,8 +194,8 @@ svg.pane.drag{cursor:grabbing}
 #beamBar #beamUnder[aria-pressed=true] i{background:#f59e0b88;border:2px solid #c2570c}
 #beamBar .btn:disabled{opacity:.6;cursor:default}
 #view.beamon .mept text{stroke-width:4px}                /* 梁號、柱子在管線下面：管線的字白邊加粗才看得清楚 */
-#stage:has(#beamBar:not([hidden])) #legend:not(.closed){z-index:1}   /* 圖例打開時蓋住左下的開關；按鈕、量距離照舊在最上面 */
-#stage:has(#beamBar:not([hidden])) :is(#zoom,#measBar){z-index:2}
+#legend:not(.closed){z-index:1}   /* 圖例打開時蓋住左下的開關、比例尺；按鈕、量距離照舊在最上面 */
+:is(#zoom,#measBar){z-index:2}
 /* 設備數量：全棟總表（#qtyTab）、長條圖（#qtyBar）、圖上清單（#qlist）、圈出位置（#spots） */
 .zoom #qtyBtn{font-size:14px}
 .zoom #qtyBtn[aria-pressed=true]{background:var(--accent)}
@@ -235,7 +236,8 @@ svg.pane.drag{cursor:grabbing}
 #qSelBox{display:flex;align-items:center;border:1px solid #8b97a8;border-radius:10px;min-height:48px;padding-left:12px;position:relative}
 #qSelBox:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 #qSelBox::after{content:"";position:absolute;right:16px;top:50%;width:8px;height:8px;border:solid #5b6676;border-width:0 2px 2px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
-#qSel{all:unset;flex:1;box-sizing:border-box;min-height:46px;line-height:46px;padding:0 36px 0 10px;font-size:17px;font-weight:700;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#qSelIcon{flex:none;display:flex}
+#qSel{all:unset;flex:1;min-width:0;box-sizing:border-box;min-height:46px;line-height:46px;padding:0 36px 0 10px;font-size:17px;font-weight:700;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #qSel :is(option,optgroup){color:#111;background:#fff}
 #qSpec{margin:8px 4px 0;font-size:14px;color:#5b6676;line-height:1.45;white-space:pre-line}
 #qHero{padding:8px 4px 4px;font-size:15px;color:#5b6676;display:flex;align-items:baseline}
@@ -343,10 +345,7 @@ svg.pane.drag{cursor:grabbing}
     <label class="pick" id="floorPick"><b>樓層</b><select aria-label="樓層" id="floorSel" required></select></label>
     <label class="pick" id="archPick" hidden><b>類別</b><select aria-label="類別" id="grpSel" required></select></label>
     <label class="pick" id="itemPick" hidden><b>圖</b><select aria-label="圖" id="archSel" required></select></label>
-    <label class="pick" id="sysPick"><b>系統</b><select aria-label="系統" id="sysSel">
-      <option value="none">無（全關）</option><option value="light">電氣－照明</option><option value="power">電氣－插座</option><option value="weak">弱電</option>
-      <option value="water">給水</option><option value="drain">排水</option><option value="fire">消防</option><option value="vent">通風</option>
-    </select></label>
+    <label class="pick" id="sysPick"><b>系統</b><select aria-label="系統" id="sysSel"><option value="none">無（全關）</option></select></label>
   </header>
   <div id="panes">
   <div id="stage">
@@ -379,6 +378,7 @@ svg.pane.drag{cursor:grabbing}
     <div id="sheetTitle"></div>
     <button class="btn" id="sheetClose" aria-label="關閉系統說明">✕ 關閉</button>
     <div id="sheetHint"><b>系統說明</b><span>從下方「系統說明」選一張圖</span></div>
+    <div id="sheetWait" hidden></div>
     <div class="zoom" id="zoom2">
       <button class="btn" id="szin" aria-label="放大">＋</button>
       <button class="btn" id="szout" aria-label="縮小">－</button>
@@ -425,7 +425,7 @@ svg.pane.drag{cursor:grabbing}
 <div id="upd" hidden role="dialog" aria-modal="true" aria-labelledby="updTitle"><div>
   <h3 id="updTitle"></h3><p id="updText"></p><div id="updBtns"></div>
 </div></div>
-<script>window.WEB_VERSION = "1.14";</script>
+<script>window.WEB_VERSION = "1.15";</script>
 <script src="data/plans.js"></script>
 <script src="data/sheets.js"></script>
 <script src="data/arch.js"></script>

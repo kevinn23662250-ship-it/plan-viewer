@@ -169,6 +169,7 @@ if (!native && "serviceWorker" in navigator && window.WEB_VERSION && (location.p
   navigator.serviceWorker.register("sw.js").catch(() => {});
   let done = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !done) { done = true; location.reload(); } });
+  navigator.serviceWorker.ready.then(r => r.active.postMessage("more"));   // 各系統的圖在背景慢慢存
 }
 
 checkUpdate();

@@ -52,7 +52,7 @@ function paintColors() {
     li.append(sw, document.createTextNode(c.n));
     $("legList").appendChild(li);
   });
-  const d = plan.mep?.[sys];
+  const d = mepOf(plan, sys);
   $("legend").classList.toggle("wide", !!d);
   if (d) {
     const head = t => { const li = document.createElement("li"); li.className = "lh"; li.textContent = t; $("legList").appendChild(li); };
@@ -109,6 +109,9 @@ function openSite(s) {
     o.value = i; o.textContent = plans[i].floor;
     fl.appendChild(o);
   }
+  $("sysSel").replaceChildren(...["none", ...sysOf(s)].map(k => Object.assign(document.createElement("option"), { value: k, textContent: SYS[k] })));
+  if (!sysOf(s).includes(sys)) sys = "none";
+  if (!sysOf(s).includes(qSys)) qSys = "none";
   // 系統說明（各系統的昇位圖、說明）放在下方控制列
   const ss = $("sheetSel");
   ss.textContent = "";
@@ -247,9 +250,21 @@ $("tocBtn").onclick = showToc;
 $("tocClose").onclick = () => { $("toc").hidden = true; };
 $("kindSel").onchange = e => { qView = "tab"; qFrom = ""; setKind(e.target.value); };
 $("archSel").onchange = e => loadArch(e.target.value);
-// 建築圖每張一個檔（data/arch/<id>.js）、施工圖每張一個圖片（data/work/<id>.png），選到才載入
-const archCache = {}, archWait = {};
-window.ARCH_LOADED = (id, d) => { archCache[id] = d; archWait[id]?.(d); };
+// 圖很大的資料各自一個檔（data/<名稱>.js），選到才載入：arch 建築圖、mep 系統的線路和圖示、sheet 系統說明
+const got = {}, wait = {};
+window.DATA_LOADED = (f, d) => { got[f] = d; const w = wait[f] || []; delete wait[f]; for (const [show] of w) show(d); };
+function need(f, show, fail) {
+  if (got[f]) return show(got[f]);
+  if (wait[f]) return wait[f].push([show, fail]);
+  wait[f] = [[show, fail]];
+  const s = document.createElement("script");
+  s.src = `data/${f}.js`;
+  s.onerror = () => { s.remove(); const w = wait[f]; delete wait[f]; for (const [, bad] of w) bad(); window.checkSession?.(); };   // checkSession：網頁版可能是登入過期
+  document.head.appendChild(s);
+}
+const cantRead = () => ["這張圖讀不到", window.WEB_VERSION ? "請確認網路後再選一次" : "請更新 App 後再試"];
+// 建築圖（data/arch/<id>.js）、施工圖（圖片 data/work/<id>.png）
+const archCache = {};
 function goPage(d, page) {                             // page < 0：整份圖一起看
   PV.rect = page < 0 ? null : d.pages[page];
   $("toc").hidden = true;
@@ -280,59 +295,74 @@ function loadArch(id, page = -1) {
     for (const [x, y, w, h] of d.pages) el("rect", { x, y, width: w, height: h, class: "page" }, view);
     if (d.img) { archTexts = []; el("image", { href: d.img, width: d.w, height: d.h }, view); }
     else archTexts = drawVec(d, el("g", { class: "arch" }, view), "sh");
-    Object.assign(PV, { on: true, w: d.w, h: d.h });
-    goPage(d, page);
+    Object.assign(PV, { on: true, w: d.w, h: d.h, area: null });
+    quiet(archTexts, () => goPage(d, page));
   };
   if (archCache[id]) return show(archCache[id]);
   showHint("圖載入中…", "大張的圖要幾秒鐘");
-  const fail = () => {
-    if (archId !== id || kind === "plan") return;
-    const web = !!window.WEB_VERSION;
-    showHint("這張圖讀不到", web ? "請確認網路後再選一次" : "請更新 App 後再試");
-    window.checkSession?.();                        // 網頁版：可能是登入過期
-  };
+  const fail = () => { if (archId === id && kind !== "plan") showHint(...cantRead()); };
   const doc = ARCH_DOCS.find(a => a.id === id);
   if (doc.img) {
     const im = new Image();
     im.onload = () => show(archCache[id] = { ...doc, pages: [[0, 0, doc.w, doc.h]] });
-    im.onerror = fail;
+    im.onerror = () => { fail(); window.checkSession?.(); };
     im.src = doc.img;
     return;
   }
-  archWait[id] = show;
-  const s = document.createElement("script");
-  s.src = `data/arch/${id}.js`;
-  s.onerror = () => { s.remove(); fail(); };
-  document.head.appendChild(s);
+  need(`arch/${id}`, d => show(archCache[id] = d), fail);
 }
 
 // ---- 向量圖（機電疊圖、整頁圖共用）：線、實心、文字 ----
 const TXT = 1.05;                                     // CAD 字高 → SVG 字級
 function drawVec(d, parent, cls) {
+  for (const [x, y, width, height, href] of d.imgs || []) el("image", { x, y, width, height, href, preserveAspectRatio: "none" }, parent);   // 原圖裡嵌的圖片
   for (const [c, p] of d.fills || []) el("path", { d: p, fill: c, class: cls + "f" }, parent);
   for (const [c, p] of d.strokes || []) el("path", { d: p, stroke: c, class: cls + "l" }, parent);
   const tg = el("g", { class: cls + "t" }, parent), out = [];
   const VA = { b: "alphabetic", m: "central", t: "hanging" }, HA = { s: "start", m: "middle", e: "end" };
-  for (const [x, y, h, r, str, c, ha, va] of d.texts || []) {
+  for (const [x, y, h, r, str, c, ha, va, wide] of d.texts || []) {      // wide：這行字在原圖有多寬；正數＝壓窄，負數＝只拉開字距
     const t = el("text", { x, y, "font-size": h * TXT, fill: c, "text-anchor": HA[ha], "dominant-baseline": VA[va] }, tg);
     if (r) t.setAttribute("transform", `rotate(${r} ${x} ${y})`);
     const lines = str.split("\n");
+    if (wide) { t.setAttribute("textLength", Math.abs(wide)); t.setAttribute("lengthAdjust", wide < 0 ? "spacing" : "spacingAndGlyphs"); }
     if (lines.length === 1) t.textContent = str;
     else lines.forEach((ln, i) => { const ts = el("tspan", { x, dy: i ? h * 1.6 : 0 }, t); ts.textContent = ln; });
-    out.push({ e: t, h, at: [x, y, r || 0, lines, ha, va] });      // at：給梁號算字佔的範圍用
+    const far = Math.max(Math.abs(wide || 0), h * TXT * Math.max(...lines.map(l => l.length))) + h * 1.6 * lines.length;
+    out.push({ e: t, h, far, at: [x, y, r || 0, lines, ha, va, wide] });      // at：給梁號算字佔的範圍用；far：這行字離定位點最遠多少
   }
   return out;
+}
+// 整頁的圖有幾千個字，每次縮放瀏覽器都要重排一次會卡：不到 min px 的、不在畫面上的先不排
+function seeText(T, V, min) {
+  const { k, x, y } = V.cur, { width, height } = V.prev || { width: Infinity, height: Infinity };     // 還沒擺過位置：只看大小
+  for (const t of T) {
+    const r = t.far * k, u = t.at[0] * k + x, v = t.at[1] * k + y;
+    const hide = t.h * TXT * k < min || u + r < 0 || v + r < 0 || u - r > width || v - r > height;
+    if (hide !== t.hide) t.e.style.display = (t.hide = hide) ? "none" : "";
+  }
+}
+function quiet(T, fit) {                               // 第一次擺位置時字先藏著，不然會白排一次
+  const g = T[0]?.e.parentNode.style || {};
+  g.display = "none"; fit(); g.display = "";
 }
 
 // 系統說明（昇位圖、說明…）：白紙黑線，在自己的畫面裡縮放
 const sheetView = $("sheetView");
+let sheetTexts = [];
 function loadSheet(sh) {
-  sheetView.textContent = "";
-  for (const [x, y, w, h] of sh.pages) el("rect", { x, y, width: w, height: h, class: "page" }, sheetView);
-  drawVec(sh, sheetView, "sh");
+  sheetView.textContent = ""; sheetTexts = []; SV.on = false;
   $("sheetTitle").textContent = `${sh.group} ${sh.name}`;
-  Object.assign(SV, { on: true, w: sh.w, h: sh.h, auto: true });
-  SV.fit();
+  const on = () => SHEETS[sheetIdx] === sh, wait = $("sheetWait");
+  wait.textContent = "圖載入中…"; wait.hidden = false;
+  need(`sheet/${sh.id}`, d => {
+    if (!on()) return;
+    wait.hidden = true;
+    sheetView.textContent = "";
+    for (const [x, y, w, h] of d.pages) el("rect", { x, y, width: w, height: h, class: "page" }, sheetView);
+    sheetTexts = drawVec(d, sheetView, "sh");
+    Object.assign(SV, { on: true, w: d.w, h: d.h, auto: true });
+    quiet(sheetTexts, SV.fit);
+  }, () => { if (on()) wait.textContent = cantRead().join("，"); });
 }
 function goHome() { $("home").hidden = false; store.set("site", ""); }
 
@@ -350,7 +380,7 @@ function load(idx) {
   $("app").classList.remove("archon");
   plan = plans[idx] || plans[0];
   curIdx = idx;
-  Object.assign(PV, { on: true, w: plan.w, h: plan.h, rect: null });
+  Object.assign(PV, { on: true, w: plan.w, h: plan.h, rect: null, area: null });
   setUnit(plan.cm || 0);
   $("toc").hidden = true;
   $("app").classList.remove("noplan");
@@ -412,7 +442,7 @@ function makeViewer(svgEl, gEl, onApply) {
     V.auto = true;
     const r = bounds();
     if (!V.on || !r.width || !r.height) return;      // 畫面藏起來時先不算，出現時再置中
-    const [bx, by, bw, bh] = V.rect || [0, 0, V.w, V.h];
+    const [bx, by, bw, bh] = V.rect || V.area || [0, 0, V.w, V.h];      // V.area：這個系統有東西畫在底圖外面，全圖要連它一起放
     const put = (left, foot) => {                     // 圖的左邊、下面要空多少
       const k = V.fitK(bw, bh, left, foot);
       V.cur = { k, x: (r.width + left - bw * k) / 2 - bx * k, y: (r.height - foot - bh * k) / 2 - by * k };
@@ -625,6 +655,7 @@ function fitLabel(L, k) {
 
 // 平面圖：字的大小跟著縮放
 function planApply(k) {
+  seeText(archTexts, PV, 2.5);
   measDraw();
   spotDraw();
   if (archId) archTitle(k);
@@ -653,14 +684,13 @@ function planApply(k) {
     }
   }
   beamFit(k);                                         // 房間的字放好了才放梁號：梁號要讓開面積
-  for (const T of archTexts) T.e.style.display = T.h * TXT * k < 2.5 ? "none" : "";
   const nf = plan?.tags ? Math.max(18, 10 / k) : 18;     // 梁號、柱號等編號：縮小看也維持 10px，不藏
   view.querySelectorAll(".note").forEach(e => {
     const f = +e.dataset.s || nf;
     e.style.display = !named() || f * k < 7 ? "none" : "";
     e.setAttribute("font-size", f); e.setAttribute("stroke-width", f / 5);
   });
-  for (const T of mepTexts) T.e.style.display = T.h * TXT * k < 4 ? "none" : "";
+  for (const T of mepTexts) T.e.style.display = (T.big || T.h) * TXT * k < 4 ? "none" : "";
   // 比例尺：挑一個在畫面上 60–140px 的整數長度
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
   const m = steps.find(v => v * 100 * k >= 60) ?? 50;
@@ -669,7 +699,7 @@ function planApply(k) {
   $("scaleTxt").textContent = m < 1 ? `${m * 100} ${small}` : `${m} ${big}`;
 }
 const PV = makeViewer(svg, view, planApply);
-const SV = makeViewer($("sheet"), sheetView);
+const SV = makeViewer($("sheet"), sheetView, () => seeText(sheetTexts, SV, 1.5));
 active = PV;
 $("zin").onclick = () => PV.zoomC(1.6);
 $("zout").onclick = () => PV.zoomC(1 / 1.6);
@@ -709,7 +739,7 @@ function setSheet(v) {
   sheetIdx = v === "" ? "" : +v;
   if (sheetIdx !== "" && qOn) { qOn = false; qList(); }
   $("sheetSel").value = v;
-  if (sheetIdx === "") { SV.on = false; sheetView.textContent = ""; $("sheetTitle").textContent = ""; }
+  if (sheetIdx === "") { SV.on = false; sheetView.textContent = ""; $("sheetTitle").textContent = ""; $("sheetWait").hidden = true; }
   layout();
   if (sheetIdx !== "") loadSheet(SHEETS[sheetIdx]);
 }
@@ -779,8 +809,12 @@ $("modeMenu").onkeydown = e => {
   e.stopPropagation();
 };
 addEventListener("resize", closeModeMenu);
-// 機電系統（電氣、弱電、給水、排水、消防）：之後另外套在底圖上，目前先有選項
-const SYS = { none: "無", light: "電氣－照明", power: "電氣－插座", weak: "弱電", water: "給水", drain: "排水", fire: "消防", vent: "通風" };
+// 機電系統：線路和圖示另外套在底圖上
+const SYS = { none: "無（全關）", light: "電氣－照明", power: "電氣－插座", weak: "弱電", water: "給水", drain: "排水", fire: "消防", spk: "消防－撒水", vent: "通風", pit: "筏基人孔" };
+const siteHas = (s, k) => s.items.some(i => plans[i].mep?.[k] != null);
+const sysOf = s => Object.keys(SYS).filter(k => k !== "none" && (siteHas(s, k) || k !== "spk" && k !== "pit"));      // 撒水、筏基人孔：有這種圖的工地才列
+const mepFile = (p, s) => `mep/${p.id.split("-")[0]}.${s}`;
+const mepOf = (p, s) => got[mepFile(p, s)]?.[p.mep?.[s]];      // plan.mep[系統]：這一層是檔裡的第幾張
 let sys = store.get("sys", "none"), noteTimer = 0;
 $("floorSel").onchange = e => load(+e.target.value);
 let mepG = null, mepTexts = [];
@@ -788,14 +822,30 @@ function drawMep() {
   if (!plan || !mepG) return;
   mepG.textContent = "";
   mepTexts = [];
-  const d = plan.mep?.[sys];
+  const p = plan, s = sys, d = mepOf(p, s);
   view.classList.toggle("mepon", !!d);
+  view.classList.toggle("halo", !!d?.halo);
+  if (p.mep?.[s] != null && !got[mepFile(p, s)]) {     // 這個系統的圖還沒載入：載好再畫
+    const on = () => plan === p && sys === s;
+    need(mepFile(p, s), () => { if (on()) setSys(s); }, () => { if (on()) sysMsg(cantRead().join("，")); });
+  }
   if (d) {                                            // 迴路（線、箭頭、線徑）自己一組在下面，圖示在上面
     const w = d.wire ? drawVec(d.wire, el("g", { class: "mepw" }, mepG), "mep") : [];
     mepTexts = [...w, ...drawVec(d, mepG, "mep")];
+    pairUp(mepTexts);
   }
   paintColors();
-  PV.apply();
+  const area = d?.ext || null, same = String(area) === String(PV.area);
+  PV.area = area;
+  if (!same && PV.auto && !PV.rect) PV.fit(); else PV.apply();      // 還沒自己縮放過的，跟著調整全圖
+}
+function pairUp(T) {                                   // 分數的小字跟旁邊的大字一起出現、一起藏：1¼" 只剩 1" 會看錯管徑
+  const big = T.filter(t => /\d/.test(t.e.textContent));
+  for (const t of T) {
+    if (!/^[\d/]{1,5}"?$/.test(t.e.textContent)) continue;
+    const near = big.filter(b => b.h > t.h * 1.15 && b.at[2] === t.at[2] && Math.hypot(b.at[0] - t.at[0], b.at[1] - t.at[1]) < b.h * 1.8);
+    if (near.length) t.big = Math.max(...near.map(b => b.h));
+  }
 }
 function setSys(s, quiet) {
   sys = SYS[s] ? s : "none"; store.set("sys", sys);
@@ -807,10 +857,10 @@ function setSys(s, quiet) {
   sysMsg(null, quiet);
 }
 function sysMsg(t, quiet) {                           // 圖上方的短訊息：選了系統卻看不到東西時，說明原因
-  const note = $("sysNote"), d = plan?.mep?.[sys];
+  const note = $("sysNote"), d = plan && mepOf(plan, sys);
   const has = p => p && (p.strokes.length || p.fills.length || p.texts.length);
   if (!t && plan && sys !== "none") {
-    if (!d) t = quiet ? "" : `${plan.floor} 的${SYS[sys]}圖還沒套上`;
+    if (!d) t = plan.mep?.[sys] != null ? "圖載入中…" : quiet ? "" : siteHas(site, sys) ? `${plan.floor} 沒有${SYS[sys]}圖` : `${plan.floor} 的${SYS[sys]}圖還沒套上`;
     else if (!has(d) && !has(d.wire)) t = `${plan.floor} 的圖上沒有${SYS[sys]}`;
     else if (noWire && !has(d)) t = `${plan.floor} 的${SYS[sys]}只有迴路，沒有圖示`;
   }
@@ -818,7 +868,7 @@ function sysMsg(t, quiet) {                           // 圖上方的短訊息�
   note.hidden = !t;
   if (!t) return;
   note.textContent = t;
-  noteTimer = setTimeout(() => note.hidden = true, 2500);
+  if (t !== "圖載入中…") noteTimer = setTimeout(() => note.hidden = true, 2500);      // 載入中：載好（或讀不到）才換掉
 }
 $("sysSel").onchange = e => {
   qSys = e.target.value;
@@ -832,13 +882,14 @@ $("sysSel").onchange = e => {
 };
 
 // ---- 設備數量：全棟總表 → 長條圖 → 跳到那一層（圈出位置＋那一層的清單），三個畫面用同一份數字 ----
-// 名稱和小圖示在 MEP_QTY，每一層的位置在 plan.mep[系統].qty（tools/mep_overlay.py 照圖面上的符號數出來的）
+// 名稱和小圖示在 MEP_QTY，每一層的位置在 plan.qty[系統]（tools/mep_overlay.py 照圖面上的符號數出來的）
 const QTY = window.MEP_QTY || {};                      // {工地: {系統: [{t 名稱, s 圖例上的全名, note 提醒, same 哪個系統也有畫, 小圖示…}]}}
 const qtyOpt = $("kindSel").querySelector("[value=qty]"), qWide = matchMedia("(min-width:900px)");   // 寬螢幕：總表和長條圖並排
 let qSys = sys, qPick = null, qView = "tab", qFrom = "";   // 總表看哪個系統（none＝全部）、選到的設備 {s, i}、總表或長條圖、從哪個畫面跳到圖上
 let qRowsNow = [], qCols = [], qPos = [0, 0], qHinted = false, spots = [];
 const qItems = s => QTY[site?.name]?.[s] || [];
-const qAt = (p, s, i) => p.mep?.[s]?.qty?.[i] || [];   // [[中心 x, 中心 y, 寬, 高], ...]
+const qAt = (p, s, i) => p.qty?.[s]?.[i] || [];        // [[中心 x, 中心 y, 寬, 高, 這個符號代表幾台（沒寫就是 1）], ...]
+const qNum = (p, s, i) => qAt(p, s, i).reduce((n, q) => n + (q[4] ?? 1), 0);
 const qIs = (s, i) => qPick?.s === s && qPick.i === i;
 const qBare = t => t.replace(/[\s()（）]/g, "");
 const qSpec = it => [qBare(it.s) !== qBare(it.t) && it.s, it.note && `※ ${it.note}`].filter(Boolean).join("\n");   // 圖例上的全名（跟名稱一樣就不重複寫）、提醒
@@ -856,9 +907,9 @@ function qIcon(it) {                                   // 小圖示：照比例�
 function qDraw() {                                     // 全棟總表：每種設備一列、每層一欄，多的排前面
   const all = qSys === "none", tb = mk("tbody"), notes = new Map(), groups = [];
   for (const s in SYS) {
-    if (s === "none" || !(all || s === qSys)) continue;
+    if (all ? !qItems(s).length : s !== qSys) continue;
     const rows = qItems(s).map((it, i) => {
-      const n = site.items.map(x => qAt(plans[x], s, i).length);
+      const n = site.items.map(x => qNum(plans[x], s, i));
       return { s, i, it, n, sum: n.reduce((a, b) => a + b, 0) };
     });
     groups.push([s, rows.filter(r => !all || !r.it.same).sort((a, b) => b.sum - a.sum)]);
@@ -890,13 +941,26 @@ function qDraw() {                                     // 全棟總表：每種�
       og.appendChild(mk("option", { value: `${r.s}.${r.i}`, textContent: r.it.t }));
     }
   }
-  const one = site.items.filter((x, j, a) => [a[j - 1], a[j + 1]].some(y => plans[y] && plans[y].mep === plans[x].mep)).map(x => plans[x].floor);
+  const one = qShare(groups.map(g => g[0]).filter(s => qItems(s).length)).map(t => `${t} 共用一張圖，`).join("");
   const foot = mk("div", {}, ...[...notes].map(([t, names]) => mk("p", { textContent: `※ ${names.join("、")}：${t}` })),
-    mk("p", { textContent: "數量是照圖面上的符號一個一個數的，只算個數，不算管線長度。" + (one.length ? `${one[0]}～${one.at(-1)} 共用一張圖，每層都有算。` : "") }));
+    mk("p", { textContent: "數量是照圖面上的符號一個一個數的，只算個數，不算管線長度。" + (one && one + "每層都有算。") }));
   $("qtyTab").replaceChildren(mk("table", {},
     mk("thead", {}, mk("tr", {}, ...["設備", "合計", ...qCols.map(flo)].map(t => mk("th", { scope: "col", textContent: t })))),
     tb, mk("tfoot", {}, mk("tr", {}, mk("td", { colSpan: span }, foot)))));
   qShow(qView);
+}
+function qShare(ss) {                                  // 這幾個系統都用同一張圖的樓層：["3F～7F", …]
+  const m = new Map();
+  site.items.forEach((x, j) => {
+    const p = plans[x], k = [p.ref ?? x, ...ss.map(s => p.mep?.[s])].join();
+    if (ss.some(s => p.mep?.[s] != null)) m.set(k, [...m.get(k) || [], j]);
+  });
+  const f = j => plans[site.items[j]].floor;
+  return [...m.values()].filter(a => a.length > 1).map(a => {
+    const runs = [];                                   // 連著三層以上寫「～」
+    for (const j of a) if (runs.at(-1)?.at(-1) === j - 1) runs.at(-1).push(j); else runs.push([j]);
+    return runs.map(r => r.length > 2 ? `${f(r[0])}～${f(r.at(-1))}` : r.map(f).join("、")).join("、");
+  });
 }
 function qShow(v) {                                    // 切換總表／長條圖（寬螢幕兩個都在）
   qView = qPick ? v : "tab";
@@ -953,7 +1017,7 @@ function qList() {                                     // 圖上清單：這一�
   $("qtyBtn").hidden = !can;
   $("qtyBtn").setAttribute("aria-pressed", qOn);
   $("qlist").hidden = !qOn;
-  const list = s => qItems(s).map((it, i) => ({ it, i, n: qAt(plan, s, i).length })).filter(r => r.n).sort((a, b) => b.n - a.n);
+  const list = s => qItems(s).map((it, i) => ({ it, i, n: qNum(plan, s, i) })).filter(r => r.n).sort((a, b) => b.n - a.n);
   const total = rows => rows.reduce((a, r) => a + r.n, 0), rows = qOn ? list(sys) : [];
   spots = rows.some(r => qIs(sys, r.i)) ? qAt(plan, sys, qPick.i) : [];
   spotDraw();
@@ -973,6 +1037,7 @@ function qList() {                                     // 圖上清單：這一�
       const top = $("qlRows").scrollTop;
       qList();
       $("qlRows").scrollTop = top;
+      $("qlRows").querySelector(".on")?.scrollIntoView({ block: "nearest" });      // 備註展開後超出下緣：捲到整段看得到
       spotFit();
     } }, qIcon(r.it), qName(r.it, mk("small", { textContent: qSpec(r.it) })), mk("b", { textContent: r.n }));
     b.setAttribute("aria-pressed", on);
@@ -1037,8 +1102,8 @@ const beamEm = (t, bold) => {                          // 一串字的寬是字�
   if (!beamPenW.has(key)) { beamPen.font = `${bold} 100px ${getComputedStyle(svg).fontFamily}`; beamPenW.set(key, beamPen.measureText(t).width / 100); }
   return beamPenW.get(key);
 };
-const pipeBox = ({ e, h, at: [x, y, r, lines, ha, va] }) => {      // 管線的一段字佔的範圍 [左, 上, 右, 下]
-  const f = h * TXT, W = Math.max(...lines.map(t => beamEm(t, 600))) * f, H = f + (lines.length - 1) * h * 1.6, c = Math.cos(r * Math.PI / 180), s = Math.sin(r * Math.PI / 180);
+const pipeBox = ({ e, h, at: [x, y, r, lines, ha, va, wide] }) => {      // 管線的一段字佔的範圍 [左, 上, 右, 下]
+  const f = h * TXT, W = wide ? Math.abs(wide) : Math.max(...lines.map(t => beamEm(t, 600))) * f, H = f + (lines.length - 1) * h * 1.6, c = Math.cos(r * Math.PI / 180), s = Math.sin(r * Math.PI / 180);
   const x0 = ha === "e" ? -W : ha === "m" ? -W / 2 : 0, y0 = va === "t" ? 0 : va === "m" ? -f / 2 : -f * 0.85;
   const P = [[x0, y0], [x0 + W, y0], [x0 + W, y0 + H], [x0, y0 + H]].map(([u, v]) => [x + u * c - v * s, y + u * s + v * c]);
   return Object.assign([0, 1].map(j => Math.min(...P.map(q => q[j]))).concat([0, 1].map(j => Math.max(...P.map(q => q[j])))), { h, wire: !!e.closest(".mepw") });
