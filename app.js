@@ -810,9 +810,9 @@ $("modeMenu").onkeydown = e => {
 };
 addEventListener("resize", closeModeMenu);
 // 機電系統：線路和圖示另外套在底圖上
-const SYS = { none: "無（全關）", light: "電氣－照明", power: "電氣－插座", weak: "弱電", water: "給水", drain: "排水", fire: "消防", spk: "消防－撒水", vent: "通風", pit: "筏基人孔" };
+const SYS = { none: "無（全關）", light: "電氣－照明", power: "電氣－插座", weak: "弱電", cctv: "監控", water: "給水", drain: "排水", gas: "瓦斯", fire: "消防", spk: "消防－撒水", vent: "通風", pit: "筏基人孔" };
 const siteHas = (s, k) => s.items.some(i => plans[i].mep?.[k] != null);
-const sysOf = s => Object.keys(SYS).filter(k => k !== "none" && (siteHas(s, k) || k !== "spk" && k !== "pit"));      // 撒水、筏基人孔：有這種圖的工地才列
+const sysOf = s => Object.keys(SYS).filter(k => k !== "none" && (siteHas(s, k) || !["cctv", "gas", "spk", "pit"].includes(k)));      // 監控、瓦斯、撒水、筏基人孔：有這種圖的工地才列
 const mepFile = (p, s) => `mep/${p.id.split("-")[0]}.${s}`;
 const mepOf = (p, s) => got[mepFile(p, s)]?.[p.mep?.[s]];      // plan.mep[系統]：這一層是檔裡的第幾張
 let sys = store.get("sys", "none"), noteTimer = 0;
